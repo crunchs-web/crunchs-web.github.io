@@ -337,6 +337,9 @@ textarea { resize: vertical; }
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 16px 16px 14px; position: relative; min-width: 0;
 }
+.kpi--link { cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.kpi--link:hover { border-color: var(--green-300, #86efac); box-shadow: 0 4px 14px rgba(22, 163, 74, .12); }
+.kpi--link:focus-visible { outline: 2px solid var(--green-600, #16a34a); outline-offset: 2px; }
 .kpi-icon { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; margin-bottom: 12px; }
 .kpi-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .kpi-icon--green { background: var(--green-50); color: var(--green-700); }

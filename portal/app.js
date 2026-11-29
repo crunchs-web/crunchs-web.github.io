@@ -42,6 +42,7 @@
     adminSearch: '',
     /* 일매출 */
     sales: [],
+    salesDash: [],
     salesMonth: '',
     salesStoreFilter: 'all',
     salesLoading: false
@@ -158,7 +159,7 @@
     state.userName = session.ownerName || '';
     state.storeTitle = session.storeName || storeName(session.storeId);
     /* 계정 전환 시 이전 계정의 숫자가 잠시 보이지 않도록 초기화 */
-    ['#kpiMonthOrders', '#kpiMonthAmount', '#kpiPending', '#kpiUnread', '#kpiPosts', '#dashDate']
+    ['#kpiYesterdaySales', '#kpiYesterdayFoot', '#kpiMonthDelivery', '#kpiMonthDeliveryFoot', '#kpiUnread', '#kpiPosts', '#dashDate']
       .forEach((sel) => { const el = $(sel); if (el) el.textContent = sel === '#dashDate' ? '' : '—'; });
     /* 이전 계정(본사)의 글·발주 목록이 새 계정 화면에 잠깐 남지 않도록 목록도 비웁니다 */
     ['#postList', '#dashOrders', '#dashNotices'].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = ''; });
@@ -217,6 +218,7 @@
     state.applications = [];
     state.invites = [];
     state.sales = [];
+    state.salesDash = [];
     $('#appView').hidden = true;
     $('#loginView').hidden = false;
     const pw = $('#loginPassword');
@@ -367,6 +369,7 @@
       try { state.members = await DB.listMembers(); } catch (err) { state.members = []; }
     }
     state.checklist = await DB.getChecklist(isHQ() ? 'hq' : state.storeId);
+    await loadDashboardSales();
 
     pruneCart();
     renderBadges();
@@ -401,22 +404,61 @@
   }
 
   /* ---------- 대시보드 ---------- */
+  /* 대시보드 KPI(어제 매출·이번 달 배달 매출)용 매출 로드:
+     이번 달 + (어제가 지난 달이면) 지난 달 데이터를 함께 불러옵니다. */
+  async function loadDashboardSales() {
+    const now = new Date();
+    const thisYm = now.getFullYear() + '-' + pad2(now.getMonth() + 1);
+    const y = new Date(now.getTime());
+    y.setDate(y.getDate() - 1);
+    const prevYm = y.getFullYear() + '-' + pad2(y.getMonth() + 1);
+    const storeId = isHQ() ? 'all' : state.storeId;
+    try {
+      let rows = await DB.listDailySales({ month: thisYm, storeId });
+      if (prevYm !== thisYm) {
+        const prev = await DB.listDailySales({ month: prevYm, storeId });
+        rows = prev.concat(rows);
+      }
+      state.salesDash = rows;
+    } catch (err) {
+      state.salesDash = [];
+    }
+  }
+
+  const dashYesterdayISO = () => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  };
+
   function renderDashboard() {
     const now = new Date();
     const ym = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
-    const monthOrders = state.orders.filter((o) => o.createdAt.slice(0, 7) === ym);
-    const monthAmount = monthOrders.reduce((s, o) => s + totalOf(o), 0);
-    const pending = state.orders.filter((o) => o.status === 'pending').length;
     const unread = state.notices.filter((n) => !state.readIds.includes(n.id)).length;
     const waiting = state.posts.filter((p) => p.comments.length === 0).length;
+
+    /* 어제 매출 · 이번 달 딜리버리(배민+쿠팡이츠, 크런치·타코 합) 매출 */
+    const dashRows = state.salesDash || [];
+    const yISO = dashYesterdayISO();
+    const yRows = dashRows.filter((r) => r.date === yISO);
+    const yStat = salesStats(yRows);
+    const mRows = dashRows.filter((r) => String(r.date).slice(0, 7) === ym);
+    const mShipBaemin = mRows.reduce((s, r) => s + Number(r.baemin || 0) + Number(r.tacoBaemin || 0), 0);
+    const mShipCoupang = mRows.reduce((s, r) => s + Number(r.coupang || 0) + Number(r.tacoCoupang || 0), 0);
+    const mShipOrders = mRows.reduce((s, r) => s + Number(r.baeminOrders || 0) + Number(r.coupangOrders || 0) + Number(r.tacoBaeminOrders || 0) + Number(r.tacoCoupangOrders || 0), 0);
+    const mShipSales = mShipBaemin + mShipCoupang;
 
     $('#dashDate').textContent = now.getFullYear() + '년 ' + (now.getMonth() + 1) + '월 ' + now.getDate() + '일 ' +
       ['일', '월', '화', '수', '목', '금', '토'][now.getDay()] + '요일 · ' + (isHQ() ? '전체 매장 기준' : storeName(state.storeId) + ' 기준');
 
-    $('#kpiMonthOrders').textContent = monthOrders.length;
-    $('#kpiMonthAmount').textContent = '합계 ' + won(monthAmount);
-    $('#kpiPending').textContent = pending;
-    $('#kpiPendingFoot').textContent = isHQ() ? '본사 확인이 필요한 발주' : '본사 확인을 기다리는 발주';
+    $('#kpiYesterdaySales').textContent = won(yStat.total);
+    $('#kpiYesterdayFoot').textContent = yRows.length
+      ? '배민 ' + won(yStat.baemin) + ' · 쿠팡이츠 ' + won(yStat.coupang) + ' · 홀·포장 ' + won(yStat.hall)
+      : '어제 매출 기록 없음';
+    $('#kpiMonthDelivery').textContent = won(mShipSales);
+    $('#kpiMonthDeliveryFoot').textContent = mShipOrders
+      ? '배민 ' + won(mShipBaemin) + ' · 쿠팡이츠 ' + won(mShipCoupang) + ' · ' + mShipOrders.toLocaleString('ko-KR') + '건'
+      : '이번 달 배달 주문 없음';
     $('#kpiUnread').textContent = unread;
     $('#kpiUnreadFoot').textContent = unread ? '확인하지 않은 본사 공지' : '모든 공지를 확인했습니다';
     $('#kpiPosts').textContent = state.posts.length;
@@ -1547,9 +1589,9 @@
     return out;
   }
 
-  /* 타코 크런치 브랜드가 있는 지점 (현재 포항이동점만) */
-  const TACO_STORE_ID = 'pohang_idong';
-  const storeHasTaco = (id) => String(id) === TACO_STORE_ID;
+  /* 타코 크런치 브랜드가 있는 지점 (포항이동점·부산광안점) */
+  const TACO_STORE_IDS = ['pohang_idong', 'busan_gwangan'];
+  const storeHasTaco = (id) => TACO_STORE_IDS.includes(String(id));
 
   function salesStats(rows) {
     return rows.reduce((a, r) => {
@@ -1954,6 +1996,7 @@
     if (view === 'recipe') renderRecipes();
     if (view === 'admin') renderAdmin();
     if (view === 'sales') loadSales();
+    if (view === 'dashboard') { loadDashboardSales().then(renderDashboard); }
   }
 
   /* ==========================================================================
