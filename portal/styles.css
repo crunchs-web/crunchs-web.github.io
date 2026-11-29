@@ -883,7 +883,59 @@ textarea { resize: vertical; }
 .sales-calc {
   font-size: 12px; font-weight: 700; color: var(--green-800);
   background: var(--green-50); border-radius: 10px; padding: 8px 11px; margin-top: 6px;
+  display: grid; gap: 2px;
 }
+.sales-calc-row { display: block; font-variant-numeric: tabular-nums; }
+.sales-calc-row small { font-weight: 600; color: var(--mute); }
+.sales-calc-row.is-total { margin-top: 4px; padding-top: 5px; border-top: 1px dashed var(--green-100); font-size: 13px; }
+
+/* 브랜드별 합계 카드 */
+.sales-brand-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.sales-brand-card {
+  border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: #fff;
+}
+.sales-brand-card--crunch { border-left: 4px solid var(--green-600); }
+.sales-brand-card--taco { border-left: 4px solid #F59E0B; }
+.sales-brand-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.sales-brand-head strong { font-size: 14px; font-weight: 900; color: var(--ink); }
+.sales-brand-head small { font-size: 11px; font-weight: 700; color: var(--faint); }
+.sales-brand-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.sales-brand-nums > div { min-width: 0; }
+.sales-brand-nums dt { font-size: 10.5px; font-weight: 800; color: var(--mute); margin-bottom: 2px; }
+.sales-brand-nums dd { margin: 0; font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--ink); }
+.sales-brand-nums dd small { display: block; font-size: 10.5px; font-weight: 600; color: var(--faint); }
+.sales-brand-nums .is-total dd { color: var(--green-800); }
+
+/* 가게별 2단 머리글 */
+.sales-table thead th.sales-group {
+  text-align: center; font-size: 11px; font-weight: 900; letter-spacing: .02em;
+  padding-bottom: 4px; border-bottom: 0;
+}
+.sales-group--crunch { color: var(--green-700); }
+.sales-group--taco { color: #B45309; }
+.sales-group--sum { color: var(--ink); }
+.sales-table .sales-subhead-row th { padding-top: 0; font-size: 10.5px; }
+.sales-table td.sales-sum, .sales-table td.sales-crunch, .sales-table td.sales-taco { position: relative; }
+.sales-table td.sales-sum .sales-amount { color: var(--ink); font-weight: 800; }
+.sales-table td.sales-crunch .sales-amount { color: var(--green-800); }
+.sales-table td.sales-taco .sales-amount { color: #B45309; }
+.sales-table thead th.sales-group + th { border-left: 1px solid var(--line); }
+.sales-table tbody td.sales-crunch:first-of-type,
+.sales-table tbody td.sales-taco:nth-of-type(3),
+.sales-table tbody td.sales-sum:nth-of-type(5) { border-left: 1px solid var(--line-strong); }
+
+/* 매출 등록 모달 — 브랜드 묶음 */
+.sale-brand-block {
+  border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; margin: 2px 0 10px;
+  background: #FCFDFC; display: grid; gap: 8px;
+}
+.sale-brand-block > legend {
+  padding: 0 6px; font-size: 12px; font-weight: 900; color: var(--green-800);
+}
+.sale-brand-block--taco > legend { color: #B45309; }
+.sale-brand-block--hall > legend { color: var(--ink); }
+.sale-brand-block .form-row { margin: 0; }
+.sale-brand-block .hint-box { margin: 0; }
 
 /* ==========================================================================
    관리자 설정 (본사 전용)
@@ -1140,12 +1192,19 @@ textarea { resize: vertical; }
   .sales-table tfoot td::before { content: attr(data-label); color: var(--mute); font-weight: 700; }
   .sales-table tfoot th { flex: 0 0 100%; font-size: 12.5px; }
   .sales-table tfoot td:empty { display: none; }
+
+  .sales-brand-grid { grid-template-columns: 1fr; gap: 8px; }
+  .sales-brand-card { padding: 11px 12px; }
+  .sales-brand-nums dd { font-size: 12.5px; }
 }
 
 @media (max-width: 620px) {
   .form-row { grid-template-columns: 1fr; }
   .sales-note { font-size: 12px; }
   .kpi-value--sales strong { font-size: 19px; }
+  .sales-brand-nums { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .sales-brand-nums dd { font-size: 12px; }
+  .sale-brand-block { padding: 9px 10px 10px; }
 }
 
 /* ---------- 관리자 설정 반응형 ---------- */

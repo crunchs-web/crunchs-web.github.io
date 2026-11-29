@@ -15,7 +15,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
 <link rel="preload" href="assets/fonts/crunchs-sans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=20261123i">
+<link rel="stylesheet" href="styles.css?v=20261129a">
 </head>
 <body>
 
@@ -199,7 +199,7 @@
           <p class="side-card-title">가맹점주용 실무가이드</p>
           <a href="https://saltcoke.tistory.com" target="_blank" rel="noopener noreferrer">세무 · 노무 · 임대차 실무 <span aria-hidden="true">↗</span></a>
         </div>
-        <p class="side-version">CRB점주용 · v1.9</p>
+        <p class="side-version">CRB점주용 · v1.10</p>
         <button class="side-logout" data-logout>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6"/></svg>
           로그아웃
@@ -459,7 +459,7 @@
           <div>
             <p class="crumb">매장 운영 · 일매출</p>
             <h1>일매출</h1>
-            <p class="view-sub" id="salesSub">날짜별 배민 · 쿠팡이츠 · 홀·포장 매출을 확인하세요.</p>
+            <p class="view-sub" id="salesSub">가게별 배민 · 쿠팡이츠 매출과 합계를 확인하세요.</p>
           </div>
           <div class="head-actions sales-head-actions">
             <label class="sr-only" for="salesMonth">조회 월</label>
@@ -478,17 +478,17 @@
             <span class="kpi-icon kpi-icon--green"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-6M22 20H2"/></svg></span>
             <p class="kpi-label">총매출</p>
             <p class="kpi-value kpi-value--sales"><strong id="salesTotal">0원</strong></p>
-            <p class="kpi-foot" id="salesTotalFoot">배민 + 쿠팡이츠 + 홀·포장</p>
+            <p class="kpi-foot" id="salesTotalFoot">크런치버거 + 타코 크런치 + 홀·포장</p>
           </article>
           <article class="kpi">
             <span class="kpi-icon kpi-icon--blue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12l-1.2 8H7.2z"/><path d="M9 19h6"/></svg></span>
-            <p class="kpi-label">배민</p>
+            <p class="kpi-label">배민 합계</p>
             <p class="kpi-value kpi-value--sales"><strong id="salesBaemin">0원</strong></p>
             <p class="kpi-foot" id="salesBaeminFoot">0건</p>
           </article>
           <article class="kpi">
             <span class="kpi-icon kpi-icon--violet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="M8 10h8M8 14h5"/></svg></span>
-            <p class="kpi-label">쿠팡이츠</p>
+            <p class="kpi-label">쿠팡이츠 합계</p>
             <p class="kpi-value kpi-value--sales"><strong id="salesCoupang">0원</strong></p>
             <p class="kpi-foot" id="salesCoupangFoot">0건</p>
           </article>
@@ -499,6 +499,8 @@
             <p class="kpi-foot" id="salesHallFoot">0건 · 현장 결제</p>
           </article>
         </div>
+
+        <div class="sales-brand-grid" id="salesBrandSummary" hidden></div>
 
         <p class="sales-note" id="salesOwnerNote" hidden>배민 · 쿠팡이츠 매출은 <b>본사에서 입력</b>합니다. 점주님은 <b>홀·포장 매출</b>만 직접 입력·수정할 수 있습니다.</p>
 
@@ -925,9 +927,9 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="data.js?v=20261123d"></script>
+<script src="data.js?v=20261129a"></script>
 <script src="order-guide-data.js?v=20261123e"></script>
-<script src="app.js?v=20261123e"></script>
+<script src="app.js?v=20261129a"></script>
 <script src="order-guide.js?v=20261123e"></script>
 </body>
 </html>

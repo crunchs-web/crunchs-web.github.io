@@ -649,10 +649,12 @@ const LocalAdapter = (() => {
         storeId: sale.storeId, date: sale.date,
         baemin: Number(sale.baemin) || 0, baeminOrders: Number(sale.baeminOrders) || 0,
         coupang: Number(sale.coupang) || 0, coupangOrders: Number(sale.coupangOrders) || 0,
+        tacoBaemin: Number(sale.tacoBaemin) || 0, tacoBaeminOrders: Number(sale.tacoBaeminOrders) || 0,
+        tacoCoupang: Number(sale.tacoCoupang) || 0, tacoCoupangOrders: Number(sale.tacoCoupangOrders) || 0,
         hall: Number(sale.hall) || 0, hallOrders: Number(sale.hallOrders) || 0,
         memo: sale.memo || ''
       };
-      row.total = row.baemin + row.coupang + row.hall;
+      row.total = row.baemin + row.coupang + row.tacoBaemin + row.tacoCoupang + row.hall;
       const idx = all.findIndex((r) => r.storeId === row.storeId && r.date === row.date);
       if (idx >= 0) all[idx] = { ...all[idx], ...row }; else all.push(row);
       write('dailySales', all);
@@ -665,6 +667,8 @@ const LocalAdapter = (() => {
         storeId: sale.storeId, date: sale.date,
         baemin: prev ? prev.baemin : 0, baeminOrders: prev ? prev.baeminOrders : 0,
         coupang: prev ? prev.coupang : 0, coupangOrders: prev ? prev.coupangOrders : 0,
+        tacoBaemin: prev ? prev.tacoBaemin : 0, tacoBaeminOrders: prev ? prev.tacoBaeminOrders : 0,
+        tacoCoupang: prev ? prev.tacoCoupang : 0, tacoCoupangOrders: prev ? prev.tacoCoupangOrders : 0,
         hall: sale.hall,
         hallOrders: sale.hallOrders == null ? (prev ? prev.hallOrders : 0) : sale.hallOrders,
         memo: sale.memo == null ? (prev ? prev.memo : '') : sale.memo
@@ -720,6 +724,8 @@ const SupabaseAdapter = (() => {
     id: r.id, storeId: r.store_id, date: String(r.sale_date || '').slice(0, 10),
     baemin: Number(r.baemin_sales) || 0, baeminOrders: Number(r.baemin_orders) || 0,
     coupang: Number(r.coupang_sales) || 0, coupangOrders: Number(r.coupang_orders) || 0,
+    tacoBaemin: Number(r.taco_baemin_sales) || 0, tacoBaeminOrders: Number(r.taco_baemin_orders) || 0,
+    tacoCoupang: Number(r.taco_coupang_sales) || 0, tacoCoupangOrders: Number(r.taco_coupang_orders) || 0,
     hall: Number(r.hall_sales) || 0, hallOrders: Number(r.hall_orders) || 0,
     total: Number(r.total_sales) || 0, memo: r.memo || '',
     updatedAt: r.updated_at || null
@@ -1511,6 +1517,10 @@ const SupabaseAdapter = (() => {
         baemin_orders: Math.max(0, Math.round(Number(sale.baeminOrders) || 0)),
         coupang_sales: Math.max(0, Math.round(Number(sale.coupang) || 0)),
         coupang_orders: Math.max(0, Math.round(Number(sale.coupangOrders) || 0)),
+        taco_baemin_sales: Math.max(0, Math.round(Number(sale.tacoBaemin) || 0)),
+        taco_baemin_orders: Math.max(0, Math.round(Number(sale.tacoBaeminOrders) || 0)),
+        taco_coupang_sales: Math.max(0, Math.round(Number(sale.tacoCoupang) || 0)),
+        taco_coupang_orders: Math.max(0, Math.round(Number(sale.tacoCoupangOrders) || 0)),
         hall_sales: Math.max(0, Math.round(Number(sale.hall) || 0)),
         hall_orders: Math.max(0, Math.round(Number(sale.hallOrders) || 0)),
         memo: String(sale.memo == null ? '' : sale.memo)

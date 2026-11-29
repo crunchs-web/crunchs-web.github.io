@@ -1547,17 +1547,47 @@
     return out;
   }
 
+  /* 타코 크런치 브랜드가 있는 지점 (현재 포항이동점만) */
+  const TACO_STORE_ID = 'pohang_idong';
+  const storeHasTaco = (id) => String(id) === TACO_STORE_ID;
+
   function salesStats(rows) {
     return rows.reduce((a, r) => {
-      a.total += Number(r.total || 0);
-      a.baemin += Number(r.baemin || 0);
-      a.coupang += Number(r.coupang || 0);
-      a.hall += Number(r.hall || 0);
-      a.baeminOrders += Number(r.baeminOrders || 0);
-      a.coupangOrders += Number(r.coupangOrders || 0);
+      const baemin = Number(r.baemin || 0);
+      const coupang = Number(r.coupang || 0);
+      const tacoBaemin = Number(r.tacoBaemin || 0);
+      const tacoCoupang = Number(r.tacoCoupang || 0);
+      const hall = Number(r.hall || 0);
+      const bo = Number(r.baeminOrders || 0);
+      const co = Number(r.coupangOrders || 0);
+      const tbo = Number(r.tacoBaeminOrders || 0);
+      const tco = Number(r.tacoCoupangOrders || 0);
+      /* 브랜드별 */
+      a.crunchBaemin += baemin; a.crunchCoupang += coupang;
+      a.tacoBaemin += tacoBaemin; a.tacoCoupang += tacoCoupang;
+      a.crunch += baemin + coupang;
+      a.taco += tacoBaemin + tacoCoupang;
+      /* 채널 합계 = 두 브랜드 합 */
+      a.baemin += baemin + tacoBaemin;
+      a.coupang += coupang + tacoCoupang;
+      a.hall += hall;
+      a.total += baemin + coupang + tacoBaemin + tacoCoupang + hall;
+      a.baeminOrders += bo + tbo;
+      a.coupangOrders += co + tco;
+      a.crunchOrders += bo + co;
+      a.tacoOrders += tbo + tco;
+      a.crunchBaeminOrders += bo;
+      a.crunchCoupangOrders += co;
+      a.tacoBaeminOrders += tbo;
+      a.tacoCoupangOrders += tco;
       a.hallOrders += Number(r.hallOrders || 0);
       return a;
-    }, { total: 0, baemin: 0, coupang: 0, hall: 0, baeminOrders: 0, coupangOrders: 0, hallOrders: 0 });
+    }, {
+      total: 0, baemin: 0, coupang: 0, hall: 0, crunch: 0, taco: 0,
+      crunchBaemin: 0, crunchCoupang: 0, tacoBaemin: 0, tacoCoupang: 0,
+      baeminOrders: 0, coupangOrders: 0, hallOrders: 0, crunchOrders: 0, tacoOrders: 0,
+      crunchBaeminOrders: 0, crunchCoupangOrders: 0, tacoBaeminOrders: 0, tacoCoupangOrders: 0
+    });
   }
 
   async function loadSales() {
@@ -1601,6 +1631,11 @@
         : storeName(state.storeId) + ' 매출 조회 · 홀·포장 매출을 직접 입력할 수 있습니다.';
     }
 
+    /* 타코 크런치 컬럼 노출 여부 — 포항이동점(전체 지점 조회 포함)만 */
+    const showTaco = hq
+      ? (state.salesStoreFilter === 'all' || storeHasTaco(state.salesStoreFilter))
+      : storeHasTaco(state.storeId);
+
     /* 요약 카드 */
     const st = salesStats(state.sales);
     const monthLabel = (function () {
@@ -1611,11 +1646,39 @@
     if ($('#salesTotal')) $('#salesTotal').textContent = won(st.total);
     if ($('#salesTotalFoot')) $('#salesTotalFoot').textContent = monthLabel + ' · ' + scopeLabel;
     if ($('#salesBaemin')) $('#salesBaemin').textContent = won(st.baemin);
-    if ($('#salesBaeminFoot')) $('#salesBaeminFoot').textContent = st.baeminOrders.toLocaleString('ko-KR') + '건';
+    if ($('#salesBaeminFoot')) {
+      $('#salesBaeminFoot').textContent = showTaco
+        ? '크런치 ' + won(st.crunchBaemin) + ' · 타코 ' + won(st.tacoBaemin) + ' / ' + st.baeminOrders.toLocaleString('ko-KR') + '건'
+        : st.baeminOrders.toLocaleString('ko-KR') + '건';
+    }
     if ($('#salesCoupang')) $('#salesCoupang').textContent = won(st.coupang);
-    if ($('#salesCoupangFoot')) $('#salesCoupangFoot').textContent = st.coupangOrders.toLocaleString('ko-KR') + '건';
+    if ($('#salesCoupangFoot')) {
+      $('#salesCoupangFoot').textContent = showTaco
+        ? '크런치 ' + won(st.crunchCoupang) + ' · 타코 ' + won(st.tacoCoupang) + ' / ' + st.coupangOrders.toLocaleString('ko-KR') + '건'
+        : st.coupangOrders.toLocaleString('ko-KR') + '건';
+    }
     if ($('#salesHall')) $('#salesHall').textContent = won(st.hall);
     if ($('#salesHallFoot')) $('#salesHallFoot').textContent = st.hallOrders ? st.hallOrders.toLocaleString('ko-KR') + '건 · 현장 결제' : '현장 결제';
+
+    /* 브랜드별 합계 카드 (가게 각각 + 합계) */
+    const brandEl = $('#salesBrandSummary');
+    if (brandEl) {
+      brandEl.hidden = !showTaco;
+      if (showTaco) {
+        const brandCard = (kind, name, baemin, baeminOrders, coupang, coupangOrders, total, totalOrders) =>
+          '<div class="sales-brand-card sales-brand-card--' + kind + '">' +
+            '<div class="sales-brand-head"><strong>' + esc(name) + '</strong><small>' + esc(monthLabel) + ' · ' + totalOrders.toLocaleString('ko-KR') + '건</small></div>' +
+            '<dl class="sales-brand-nums">' +
+              '<div><dt>배민</dt><dd>' + won(baemin) + '<small>' + baeminOrders.toLocaleString('ko-KR') + '건</small></dd></div>' +
+              '<div><dt>쿠팡이츠</dt><dd>' + won(coupang) + '<small>' + coupangOrders.toLocaleString('ko-KR') + '건</small></dd></div>' +
+              '<div class="is-total"><dt>가게 합계</dt><dd>' + won(total) + '</dd></div>' +
+            '</dl>' +
+          '</div>';
+        brandEl.innerHTML =
+          brandCard('crunch', '크런치버거', st.crunchBaemin, st.crunchBaeminOrders, st.crunchCoupang, st.crunchCoupangOrders, st.crunch, st.crunchOrders) +
+          brandCard('taco', '타코 크런치', st.tacoBaemin, st.tacoBaeminOrders, st.tacoCoupang, st.tacoCoupangOrders, st.taco, st.tacoOrders);
+      }
+    }
 
     /* 일별 목록 */
     const showStore = hq && state.salesStoreFilter === 'all';
@@ -1628,6 +1691,7 @@
       const scopeId = salesScope();
       rows = salesDays().map((d) => byDate[d] || {
         date: d, storeId: scopeId, baemin: 0, baeminOrders: 0, coupang: 0, coupangOrders: 0,
+        tacoBaemin: 0, tacoBaeminOrders: 0, tacoCoupang: 0, tacoCoupangOrders: 0,
         hall: 0, hallOrders: 0, total: 0, memo: '', empty: true
       });
     }
@@ -1642,11 +1706,28 @@
       return;
     }
 
-    const head = '<thead><tr><th scope="col">날짜</th>' +
-      (showStore ? '<th scope="col">지점</th>' : '') +
-      '<th scope="col" class="num">배민</th><th scope="col" class="num">쿠팡이츠</th>' +
-      '<th scope="col" class="num">홀·포장</th><th scope="col" class="num">총매출</th>' +
-      (hq ? '<th scope="col" class="sales-th-act"><span class="sr-only">수정</span></th>' : '') + '</tr></thead>';
+    const head = '<thead>' +
+      '<tr class="sales-group-row">' +
+        '<th scope="col" rowspan="2">날짜</th>' +
+        (showStore ? '<th scope="col" rowspan="2">지점</th>' : '') +
+        (showTaco
+          ? '<th scope="colgroup" colspan="2" class="sales-group sales-group--crunch">크런치버거</th>' +
+            '<th scope="colgroup" colspan="2" class="sales-group sales-group--taco">타코 크런치</th>' +
+            '<th scope="colgroup" colspan="2" class="sales-group sales-group--sum">배달 합계</th>'
+          : '<th scope="col" rowspan="2" class="num">배민</th>' +
+            '<th scope="col" rowspan="2" class="num">쿠팡이츠</th>') +
+        '<th scope="col" rowspan="2" class="num">홀·포장</th>' +
+        '<th scope="col" rowspan="2" class="num">총매출</th>' +
+        (hq ? '<th scope="col" rowspan="2" class="sales-th-act"><span class="sr-only">수정</span></th>' : '') +
+      '</tr>' +
+      (showTaco
+        ? '<tr class="sales-subhead-row">' +
+            '<th scope="col" class="num">배민</th><th scope="col" class="num">쿠팡이츠</th>' +
+            '<th scope="col" class="num">배민</th><th scope="col" class="num">쿠팡이츠</th>' +
+            '<th scope="col" class="num">배민</th><th scope="col" class="num">쿠팡이츠</th>' +
+          '</tr>'
+        : '') +
+      '</thead>';
 
     const body = rows.map((r) => {
       const isToday = r.date === todayISO();
@@ -1665,15 +1746,27 @@
         ? '<button class="btn btn-sm btn-ghost" data-sale-edit="' + esc(r.date) + '" data-sale-store-id="' + esc(r.storeId) + '">' + (r.empty ? '입력' : '수정') + '</button>'
         : '';
 
+      const amountCell = (label, amount, orders, extraClass) =>
+        '<td data-label="' + esc(label) + '" class="num' + (extraClass ? ' ' + extraClass : '') + '">' +
+          '<span class="sales-amount">' + (r.empty ? '—' : won(amount)) + '</span>' +
+          (orders ? '<small class="sales-sub">' + Number(orders).toLocaleString('ko-KR') + '건</small>' : '') +
+        '</td>';
+
+      const platformCells = showTaco
+        ? amountCell('크런치버거 배민', r.baemin, r.baeminOrders, 'sales-crunch') +
+          amountCell('크런치버거 쿠팡이츠', r.coupang, r.coupangOrders, 'sales-crunch') +
+          amountCell('타코 크런치 배민', r.tacoBaemin, r.tacoBaeminOrders, 'sales-taco') +
+          amountCell('타코 크런치 쿠팡이츠', r.tacoCoupang, r.tacoCoupangOrders, 'sales-taco') +
+          amountCell('배민 합계', Number(r.baemin || 0) + Number(r.tacoBaemin || 0), Number(r.baeminOrders || 0) + Number(r.tacoBaeminOrders || 0), 'sales-sum') +
+          amountCell('쿠팡이츠 합계', Number(r.coupang || 0) + Number(r.tacoCoupang || 0), Number(r.coupangOrders || 0) + Number(r.tacoCoupangOrders || 0), 'sales-sum')
+        : amountCell('배민', r.baemin, r.baeminOrders) + amountCell('쿠팡이츠', r.coupang, r.coupangOrders);
+
       return '<tr class="sales-tr' + (r.empty ? ' is-empty' : '') + (isToday ? ' is-today' : '') + '" data-sale-row="' + esc(r.date) + '">' +
         '<td data-label="날짜"><strong class="sales-date">' + esc(saleDayLabel(r.date)) + '</strong>' + (isToday ? '<span class="sales-today">오늘</span>' : '') +
           (r.memo ? '<small class="sales-sub sales-memo">' + esc(r.memo) + '</small>' : '') +
           (hq ? '' : '<button class="sales-memo-btn" data-sale-memo="' + esc(r.date) + '">' + (r.memo ? '메모 수정' : '+ 메모') + '</button>') + '</td>' +
         (showStore ? '<td data-label="지점">' + esc(storeName(r.storeId)) + '</td>' : '') +
-        '<td data-label="배민" class="num"><span class="sales-amount">' + (r.empty ? '—' : won(r.baemin)) + '</span>' +
-          (r.baeminOrders ? '<small class="sales-sub">' + r.baeminOrders.toLocaleString('ko-KR') + '건</small>' : '') + '</td>' +
-        '<td data-label="쿠팡이츠" class="num"><span class="sales-amount">' + (r.empty ? '—' : won(r.coupang)) + '</span>' +
-          (r.coupangOrders ? '<small class="sales-sub">' + r.coupangOrders.toLocaleString('ko-KR') + '건</small>' : '') + '</td>' +
+        platformCells +
         '<td data-label="홀·포장" class="num">' + hallCell + '</td>' +
         '<td data-label="총매출" class="num"><strong class="sales-total" data-sale-total="' + esc(r.date) + '">' + (r.empty ? '—' : won(r.total)) + '</strong></td>' +
         (hq ? '<td class="sales-td-act">' + act + '</td>' : '') +
@@ -1682,10 +1775,17 @@
 
     const foot = '<tfoot><tr><th scope="row">' + esc(monthLabel) + ' 합계</th>' +
       (showStore ? '<td></td>' : '') +
-      '<td class="num">' + won(st.baemin) + '</td>' +
-      '<td class="num">' + won(st.coupang) + '</td>' +
-      '<td class="num">' + won(st.hall) + '</td>' +
-      '<td class="num"><strong>' + won(st.total) + '</strong></td>' +
+      (showTaco
+        ? '<td class="num" data-label="크런치버거 배민">' + won(st.crunchBaemin) + '</td>' +
+          '<td class="num" data-label="크런치버거 쿠팡이츠">' + won(st.crunchCoupang) + '</td>' +
+          '<td class="num" data-label="타코 크런치 배민">' + won(st.tacoBaemin) + '</td>' +
+          '<td class="num" data-label="타코 크런치 쿠팡이츠">' + won(st.tacoCoupang) + '</td>' +
+          '<td class="num sales-sum" data-label="배민 합계">' + won(st.baemin) + '</td>' +
+          '<td class="num sales-sum" data-label="쿠팡이츠 합계">' + won(st.coupang) + '</td>'
+        : '<td class="num" data-label="배민">' + won(st.baemin) + '</td>' +
+          '<td class="num" data-label="쿠팡이츠">' + won(st.coupang) + '</td>') +
+      '<td class="num" data-label="홀·포장">' + won(st.hall) + '</td>' +
+      '<td class="num" data-label="총매출"><strong>' + won(st.total) + '</strong></td>' +
       (hq ? '<td></td>' : '') + '</tr></tfoot>';
 
     $('#salesTable').innerHTML = '<table class="sales-table">' + head + '<tbody>' + body + '</tbody>' + foot + '</table>';
@@ -1697,7 +1797,7 @@
     const row = state.sales.find((r) => r.date === date) || { baemin: 0, coupang: 0, hall: 0 };
     const input = $('[data-hall-date="' + date + '"]');
     const typed = input && input.value !== '' ? Math.max(0, Math.round(Number(input.value) || 0)) : Number(row.hall || 0);
-    return Number(row.baemin || 0) + Number(row.coupang || 0) + typed;
+    return Number(row.baemin || 0) + Number(row.coupang || 0) + Number(row.tacoBaemin || 0) + Number(row.tacoCoupang || 0) + typed;
   }
 
   /* 점주 — 날짜별 메모(선택). 홀·포장 금액은 그대로 두고 메모만 저장합니다. */
@@ -1734,31 +1834,35 @@
     const storeOpts = STORE_PROFILES.map((p) =>
       '<option value="' + esc(p.id) + '"' + (p.id === s.storeId ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('');
     const numVal = (v) => (v == null ? '' : String(v));
+    const pair = (amountId, amountLabel, ordersId, ordersLabel, amountVal, ordersVal) =>
+      '<div class="form-row">' +
+        '<div><label class="field-label" for="' + amountId + '">' + amountLabel + ' (원)</label>' +
+        '<input class="text-input" id="' + amountId + '" type="number" inputmode="numeric" min="0" step="1000" value="' + esc(numVal(amountVal)) + '" placeholder="0"></div>' +
+        '<div><label class="field-label" for="' + ordersId + '">' + ordersLabel + ' (건)</label>' +
+        '<input class="text-input" id="' + ordersId + '" type="number" inputmode="numeric" min="0" value="' + esc(numVal(ordersVal)) + '" placeholder="0"></div>' +
+      '</div>';
     openModal(s.id ? '매출 수정' : '매출 등록', '' +
       '<div class="form-grid">' +
-        '<p class="hint-box">배민 · 쿠팡이츠 매출은 <b>본사만</b> 입력·수정할 수 있습니다. 총매출은 세 항목이 자동으로 합산됩니다.</p>' +
+        '<p class="hint-box">배민 · 쿠팡이츠 매출은 <b>본사만</b> 입력·수정할 수 있습니다. 가게별 매출을 넣으면 합계(배민 합계 · 쿠팡이츠 합계 · 총매출)는 자동 계산됩니다.</p>' +
         '<label class="field-label" for="saleStore">지점</label>' +
         '<select id="saleStore">' + storeOpts + '</select>' +
         '<label class="field-label" for="saleDate">날짜</label>' +
         '<input class="text-input" id="saleDate" type="date" max="' + todayISO() + '" value="' + esc(s.date || todayISO()) + '">' +
-        '<div class="form-row">' +
-          '<div><label class="field-label" for="saleBaemin">배민 매출 (원)</label>' +
-          '<input class="text-input" id="saleBaemin" type="number" inputmode="numeric" min="0" step="1000" value="' + esc(numVal(s.baemin)) + '" placeholder="0"></div>' +
-          '<div><label class="field-label" for="saleBaeminOrders">배민 주문 (건)</label>' +
-          '<input class="text-input" id="saleBaeminOrders" type="number" inputmode="numeric" min="0" value="' + esc(numVal(s.baeminOrders)) + '" placeholder="0"></div>' +
-        '</div>' +
-        '<div class="form-row">' +
-          '<div><label class="field-label" for="saleCoupang">쿠팡이츠 매출 (원)</label>' +
-          '<input class="text-input" id="saleCoupang" type="number" inputmode="numeric" min="0" step="1000" value="' + esc(numVal(s.coupang)) + '" placeholder="0"></div>' +
-          '<div><label class="field-label" for="saleCoupangOrders">쿠팡이츠 주문 (건)</label>' +
-          '<input class="text-input" id="saleCoupangOrders" type="number" inputmode="numeric" min="0" value="' + esc(numVal(s.coupangOrders)) + '" placeholder="0"></div>' +
-        '</div>' +
-        '<div class="form-row">' +
-          '<div><label class="field-label" for="saleHall">홀·포장 매출 (원)</label>' +
-          '<input class="text-input" id="saleHall" type="number" inputmode="numeric" min="0" step="1000" value="' + esc(numVal(s.hall)) + '" placeholder="0"></div>' +
-          '<div><label class="field-label" for="saleHallOrders">홀·포장 주문 (건)</label>' +
-          '<input class="text-input" id="saleHallOrders" type="number" inputmode="numeric" min="0" value="' + esc(numVal(s.hallOrders)) + '" placeholder="0"></div>' +
-        '</div>' +
+        '<fieldset class="sale-brand-block sale-brand-block--crunch">' +
+          '<legend>크런치버거</legend>' +
+          pair('saleBaemin', '배민 매출', 'saleBaeminOrders', '배민 주문', s.baemin, s.baeminOrders) +
+          pair('saleCoupang', '쿠팡이츠 매출', 'saleCoupangOrders', '쿠팡이츠 주문', s.coupang, s.coupangOrders) +
+        '</fieldset>' +
+        '<fieldset class="sale-brand-block sale-brand-block--taco" id="saleTacoBlock">' +
+          '<legend>타코 크런치</legend>' +
+          pair('saleTacoBaemin', '배민 매출', 'saleTacoBaeminOrders', '배민 주문', s.tacoBaemin, s.tacoBaeminOrders) +
+          pair('saleTacoCoupang', '쿠팡이츠 매출', 'saleTacoCoupangOrders', '쿠팡이츠 주문', s.tacoCoupang, s.tacoCoupangOrders) +
+          '<p class="hint-box">타코 크런치는 포항이동점만 운영합니다.</p>' +
+        '</fieldset>' +
+        '<fieldset class="sale-brand-block sale-brand-block--hall">' +
+          '<legend>홀·포장 (현장)</legend>' +
+          pair('saleHall', '홀·포장 매출', 'saleHallOrders', '홀·포장 주문', s.hall, s.hallOrders) +
+        '</fieldset>' +
         '<label class="field-label" for="saleMemo">메모 (선택)</label>' +
         '<input class="text-input" id="saleMemo" type="text" maxlength="80" value="' + esc(s.memo || '') + '" placeholder="예) 단체 주문 5건 포함">' +
         '<p class="sales-calc" id="saleCalc">합계 0원</p>' +
@@ -1767,12 +1871,32 @@
       '<div class="form-actions"><button class="btn btn-ghost" data-close-modal>취소</button>' +
       '<button class="btn btn-primary" id="saleSave">저장</button></div>');
 
+    const storeSel = $('#saleStore');
+    const tacoBlock = $('#saleTacoBlock');
+    const tacoInputs = ['#saleTacoBaemin', '#saleTacoBaeminOrders', '#saleTacoCoupang', '#saleTacoCoupangOrders'];
+    const syncTaco = () => {
+      if (!storeSel) return;
+      const on = storeHasTaco(storeSel.value);
+      if (tacoBlock) tacoBlock.hidden = !on;
+      tacoInputs.forEach((sel) => { const el = $(sel); if (el) { el.disabled = !on; if (!on) el.value = ''; } });
+    };
+    if (storeSel) storeSel.addEventListener('change', () => { syncTaco(); calc(); });
+
     const calc = () => {
       const v = (id) => Math.max(0, Math.round(Number(($(id) || {}).value) || 0));
-      const total = v('#saleBaemin') + v('#saleCoupang') + v('#saleHall');
-      $('#saleCalc').textContent = '총매출 ' + won(total) + ' (배민 ' + won(v('#saleBaemin')) + ' · 쿠팡이츠 ' + won(v('#saleCoupang')) + ' · 홀·포장 ' + won(v('#saleHall')) + ')';
+      const crunch = v('#saleBaemin') + v('#saleCoupang');
+      const taco = v('#saleTacoBaemin') + v('#saleTacoCoupang');
+      const hall = v('#saleHall');
+      const baeminTotal = v('#saleBaemin') + v('#saleTacoBaemin');
+      const coupangTotal = v('#saleCoupang') + v('#saleTacoCoupang');
+      $('#saleCalc').innerHTML =
+        '<span class="sales-calc-row"><b>크런치버거</b> ' + won(crunch) + ' <small>(배민 ' + won(v('#saleBaemin')) + ' · 쿠팡이츠 ' + won(v('#saleCoupang')) + ')</small></span>' +
+        '<span class="sales-calc-row"><b>타코 크런치</b> ' + won(taco) + ' <small>(배민 ' + won(v('#saleTacoBaemin')) + ' · 쿠팡이츠 ' + won(v('#saleTacoCoupang')) + ')</small></span>' +
+        '<span class="sales-calc-row"><b>배달 합계</b> ' + won(baeminTotal + coupangTotal) + ' <small>(배민 ' + won(baeminTotal) + ' · 쿠팡이츠 ' + won(coupangTotal) + ')</small></span>' +
+        '<span class="sales-calc-row is-total"><b>총매출</b> ' + won(crunch + taco + hall) + '</span>';
     };
-    ['#saleBaemin', '#saleCoupang', '#saleHall'].forEach((sel) => { const el = $(sel); if (el) el.addEventListener('input', calc); });
+    syncTaco();
+    ['#saleBaemin', '#saleCoupang', '#saleHall', '#saleTacoBaemin', '#saleTacoCoupang'].forEach((sel) => { const el = $(sel); if (el) el.addEventListener('input', calc); });
     calc();
 
     $('#saleSave').addEventListener('click', async () => {
@@ -1789,6 +1913,10 @@
           storeId, date,
           baemin: $('#saleBaemin').value, baeminOrders: $('#saleBaeminOrders').value,
           coupang: $('#saleCoupang').value, coupangOrders: $('#saleCoupangOrders').value,
+          tacoBaemin: storeHasTaco(storeId) ? $('#saleTacoBaemin').value : 0,
+          tacoBaeminOrders: storeHasTaco(storeId) ? $('#saleTacoBaeminOrders').value : 0,
+          tacoCoupang: storeHasTaco(storeId) ? $('#saleTacoCoupang').value : 0,
+          tacoCoupangOrders: storeHasTaco(storeId) ? $('#saleTacoCoupangOrders').value : 0,
           hall: $('#saleHall').value, hallOrders: $('#saleHallOrders').value,
           memo: $('#saleMemo').value.trim()
         });
