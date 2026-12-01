@@ -1100,7 +1100,8 @@ const SupabaseAdapter = (() => {
     },
     /* 점주·본사 — 본인 읽음 처리(한 번만 기록, 재호출해도 read_at 유지) */
     async markSalesIssueRead(issue) {
-      const session = await this.session();
+      const { data: sess } = await client.auth.getSession();
+      const session = (sess && sess.session) || null;
       if (!session) throw new Error('로그인 상태가 아닙니다. 다시 로그인해 주세요.');
       const { error } = await client.from('sales_issue_reads').upsert({
         issue_id: issue.id,

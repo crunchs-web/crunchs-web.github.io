@@ -911,7 +911,9 @@
 
     if (!list.length) {
       host.innerHTML = '<div class="empty-card"><span class="empty-emoji" aria-hidden="true">📋</span>' +
-        '<p class="empty-title">' + (hq ? '이 지점에 올린 영업 이슈가 없습니다.' : '우리 지점에 올라온 영업 이슈가 없습니다.') + '</p>' +
+        '<p class="empty-title">' + (hq
+          ? (state.siStoreFilter === 'all' ? '아직 등록된 영업 이슈가 없습니다.' : '이 지점에 올린 영업 이슈가 없습니다.')
+          : '우리 지점에 올라온 영업 이슈가 없습니다.') + '</p>' +
         '<p class="empty-text">' + (hq ? '「새 글 작성」으로 지점별 영업 이슈를 올릴 수 있습니다.' : '본사가 영업 이슈를 올리면 로그인할 때 알려 드립니다.') + '</p></div>';
       return;
     }
