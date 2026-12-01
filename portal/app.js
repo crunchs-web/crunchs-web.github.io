@@ -2441,6 +2441,7 @@
       if (el) el.addEventListener('input', () => { $('#signupError').textContent = ''; });
     });
     $('#logoutBtn').addEventListener('click', logout);
+    if ($('#pwChangeBtn')) $('#pwChangeBtn').addEventListener('click', openPasswordModal);
     document.addEventListener('click', (e) => {
       if (e.target.closest('[data-logout]')) logout();
     });
@@ -2962,6 +2963,46 @@
 
     /* 발주 내역: 본사 모드 안내 */
     $('#orderList').addEventListener('click', () => {});
+  }
+
+  /* ---------- 비밀번호 변경 (로그인한 본인 계정) ---------- */
+  function openPasswordModal() {
+    const who = state.userName || (isHQ() ? '본사 관리자' : state.storeTitle || state.storeId);
+    openModal('비밀번호 변경', '' +
+      '<div class="form-grid">' +
+        '<p class="field-hint">지금 로그인한 계정(<b>' + esc(who) + '</b>)의 비밀번호를 바꿉니다.</p>' +
+        '<label class="field-label" for="newPw">새 비밀번호</label>' +
+        '<input class="text-input" type="password" id="newPw" autocomplete="new-password" placeholder="새 비밀번호">' +
+        '<label class="field-label" for="newPw2">새 비밀번호 확인</label>' +
+        '<input class="text-input" type="password" id="newPw2" autocomplete="new-password" placeholder="같은 비밀번호를 한 번 더">' +
+        '<p class="field-hint">· <b>6자 이상</b>으로 정해 주세요. (Supabase 보안 정책상 너무 짧은 비밀번호는 저장되지 않습니다.)' +
+        '<br>· 영문·숫자를 섞으면 더 안전합니다. 바꾼 비밀번호는 본인이 기억해 두셔야 하고, 분실하면 본사에 재설정을 요청해야 합니다.</p>' +
+        '<p class="form-error" id="pwError"></p>' +
+      '</div>' +
+      '<div class="form-actions"><button class="btn btn-ghost" data-close-modal type="button">취소</button>' +
+      '<button class="btn btn-primary" id="pwSave" type="button">비밀번호 변경</button></div>');
+    $('#newPw').focus();
+    $('#pwSave').addEventListener('click', async () => {
+      const err = $('#pwError');
+      err.textContent = '';
+      const pw = $('#newPw').value;
+      const pw2 = $('#newPw2').value;
+      if (pw.length < 6) { err.textContent = '새 비밀번호는 6자 이상으로 입력해 주세요.'; $('#newPw').focus(); return; }
+      if (pw !== pw2) { err.textContent = '새 비밀번호가 서로 다릅니다. 다시 확인해 주세요.'; $('#newPw2').focus(); return; }
+      const btn = $('#pwSave');
+      btn.disabled = true;
+      btn.textContent = '변경 중…';
+      try {
+        await DB.auth.changePassword(pw);
+        closeModal();
+        toast('비밀번호를 변경했습니다. 다음 로그인부터 새 비밀번호를 쓰세요.');
+      } catch (changeErr) {
+        btn.disabled = false;
+        btn.textContent = '비밀번호 변경';
+        err.textContent = changeErr.message;
+      }
+    });
+    $('#newPw2').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#pwSave').click(); });
   }
 
   /* ==========================================================================

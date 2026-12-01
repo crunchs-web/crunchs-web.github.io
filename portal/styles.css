@@ -316,6 +316,8 @@ textarea { resize: vertical; }
 }
 .side-logout svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .side-logout:hover { color: #fff; border-color: rgba(255,255,255,.28); }
+/* 비밀번호 변경 — 데스크톱·모바일 모두 보이는 사이드바 버튼 */
+.side-logout.pw-link { display: flex; margin-top: 10px; }
 
 /* ---------- 메인 ---------- */
 .main { padding: 26px clamp(16px, 3vw, 34px) 60px; min-height: calc(100vh - 66px); min-width: 0; }

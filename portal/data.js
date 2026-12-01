@@ -849,6 +849,21 @@ const SupabaseAdapter = (() => {
       async signOut() {
         await client.auth.signOut();
       },
+      /* 로그인한 본인 비밀번호 변경 — Supabase Auth updateUser({ password })
+         · GoTrue 가 너무 짧은/약한 비밀번호를 거절하면 그 사유를 한국어로 바꿔 보여 줍니다. */
+      async changePassword(newPassword) {
+        const pw = String(newPassword == null ? '' : newPassword);
+        if (pw.length < 6) throw new Error('새 비밀번호는 6자 이상으로 입력해 주세요.');
+        const { error } = await client.auth.updateUser({ password: pw });
+        if (error) {
+          const raw = error.message || '';
+          if (/should be at least|too short|length|weak|strength/i.test(raw)) throw new Error('새 비밀번호가 너무 짧거나 약합니다. 6자 이상으로 다시 시도해 주세요. (' + raw + ')');
+          if (/same|different from the old|reauthentication/i.test(raw)) throw new Error('지금 쓰는 비밀번호와 다른 새 비밀번호를 입력해 주세요.');
+          if (/session|not authenticated|jwt|expired/i.test(raw)) throw new Error('로그인 세션이 만료되었습니다. 다시 로그인한 뒤 변경해 주세요.');
+          throw new Error('비밀번호를 변경하지 못했습니다. ' + raw);
+        }
+        return true;
+      },
       async session() {
         const { data } = await client.auth.getSession();
         return (data && data.session) || null;
