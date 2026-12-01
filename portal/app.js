@@ -405,7 +405,7 @@
     const waiting = state.posts.filter((p) => p.comments.length === 0).length;
     /* sales issue (SI) — 점주는 내 안읽음 글, 본사는 점주가 아직 안 읽은 글 수 */
     const siUnread = isHQ()
-      ? state.siIssues.filter((i) => !siOwnerRead(i)).length
+      ? state.siIssues.filter((i) => siHasOwner(i.storeId) && !siOwnerRead(i)).length
       : siUnreadMine().length;
 
     const set = (id, value) => {
@@ -865,6 +865,9 @@
                       : (r.storeId === issue.storeId && r.userId !== state.userId)
     ));
   }
+  function siHasOwner(storeId) {
+    return (state.members || []).some((m) => m.role === 'owner' && m.storeId === storeId);
+  }
   function siOwnerRead(issue) {
     const found = siOwnerReads(issue);
     if (!found.length) return null;
@@ -920,18 +923,23 @@
 
     host.innerHTML = list.map((i) => {
       const ownRead = hq ? siOwnerRead(i) : null;
-      const unread = hq ? !ownRead : !siReadMine(i.id);
+      const noOwner = hq && !siHasOwner(i.storeId);
+      const unread = hq ? (!noOwner && !ownRead) : !siReadMine(i.id);
       const badge = hq
-        ? (ownRead
-            ? '<span class="si-status is-read">점주 읽음</span>'
-            : '<span class="si-status is-unread">점주 안읽음</span>')
+        ? (noOwner
+            ? '<span class="si-status">점주 계정 없음</span>'
+            : (ownRead
+                ? '<span class="si-status is-read">점주 읽음</span>'
+                : '<span class="si-status is-unread">점주 안읽음</span>'))
         : (unread
             ? '<span class="si-status is-unread">안읽음</span>'
             : '<span class="si-status is-read">읽음</span>');
       const foot = hq
-        ? (ownRead
-            ? '<span class="si-meta-item">' + esc(ownRead.name) + ' · ' + fmtDateTime(ownRead.readAt) + '</span>'
-            : '<span class="si-meta-item">점주가 아직 확인하지 않았습니다.</span>')
+        ? (noOwner
+            ? '<span class="si-meta-item">본사 운영 지점 — 등록된 점주 계정이 없습니다.</span>'
+            : (ownRead
+                ? '<span class="si-meta-item">' + esc(ownRead.name) + ' · ' + fmtDateTime(ownRead.readAt) + '</span>'
+                : '<span class="si-meta-item">점주가 아직 확인하지 않았습니다.</span>'))
         : (unread ? '<span class="si-meta-item">확인 전</span>' : '<span class="si-meta-item">확인 완료</span>');
       return '<button type="button" class="si-card' + (unread ? ' is-unread' : '') + '" data-open-si="' + esc(i.id) + '">' +
         '<span class="si-card-top">' +
@@ -960,6 +968,9 @@
     if (!isHQ()) await markSiRead(issue);
     const hq = isHQ();
     const ownRead = hq ? siOwnerRead(issue) : null;
+    const noOwner = hq && !siHasOwner(issue.storeId);
+    const edited = issue.updatedAt && issue.createdAt
+      && (new Date(issue.updatedAt) - new Date(issue.createdAt)) > 5000;
     const actions = hq
       ? '<div class="form-actions">' +
           '<button class="btn btn-ghost is-danger" id="deleteSiBtn" type="button">삭제</button>' +
@@ -971,11 +982,13 @@
         '<span class="mini-tag">' + esc(storeName(issue.storeId)) + '</span>' +
         '<span class="si-date">대상일 ' + esc(issue.date ? issue.date.replace(/-/g, '.') : '-') + '</span>' +
         (hq
-          ? (ownRead
-              ? '<span class="si-status is-read">점주 읽음</span><span class="si-date">' + esc(ownRead.name) + ' · ' + fmtDateTime(ownRead.readAt) + '</span>'
-              : '<span class="si-status is-unread">점주 안읽음</span>')
+          ? (noOwner
+              ? '<span class="si-status">점주 계정 없음</span>'
+              : (ownRead
+                  ? '<span class="si-status is-read">점주 읽음</span><span class="si-date">' + esc(ownRead.name) + ' · ' + fmtDateTime(ownRead.readAt) + '</span>'
+                  : '<span class="si-status is-unread">점주 안읽음</span>'))
           : '<span class="si-status is-read">읽음 처리됨</span>') +
-        (issue.updatedAt ? '<span class="si-date">수정 ' + fmtDateTime(issue.updatedAt) + '</span>' : '') +
+        (edited ? '<span class="si-date">수정 ' + fmtDateTime(issue.updatedAt) + '</span>' : '') +
       '</div>' +
       '<h3 class="si-article-title">' + esc(issue.title) + '</h3>' +
       '<div class="si-article-body">' + esc(issue.body) + '</div>' +
