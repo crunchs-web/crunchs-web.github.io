@@ -15,7 +15,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
 <link rel="preload" href="assets/fonts/crunchs-sans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=20261129c">
+<link rel="stylesheet" href="styles.css?v=20261201a">
 </head>
 <body>
 
@@ -180,6 +180,7 @@
         <button class="side-link" data-nav="sales"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-6M22 20H2"/></svg><span>일매출</span></button>
         <p class="side-label">본사 소통</p>
         <button class="side-link" data-nav="notices"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H8l-4 3z"/><path d="M8 9h8M8 12.5h5"/></svg><span>공지사항</span><em class="side-badge" id="badgeNotices" hidden></em></button>
+        <button class="side-link" data-nav="si"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v12H8l-3 3z"/><path d="M8.5 8.5h7M8.5 12h4"/><circle cx="16" cy="17" r="3.2"/><path d="M16 15.4v1.8l1.2.8"/></svg><span>sales issue (SI)</span><em class="side-badge" id="badgeSi" hidden></em></button>
         <button class="side-link" data-nav="manual"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 0-3 3z"/><path d="M17 7h2v16"/></svg><span>매뉴얼</span></button>
         <button class="side-link" data-nav="recipe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18"/><path d="M6 8h9l-1.5 3L15 14H6z"/></svg><span>레시피</span></button>
         <button class="side-link" data-nav="forms"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M10 12.5h6M10 16h3.5"/></svg><span>서식</span></button>
@@ -199,7 +200,7 @@
           <p class="side-card-title">가맹점주용 실무가이드</p>
           <a href="https://saltcoke.tistory.com" target="_blank" rel="noopener noreferrer">세무 · 노무 · 임대차 실무 <span aria-hidden="true">↗</span></a>
         </div>
-        <p class="side-version">CRB점주용 · v1.10</p>
+        <p class="side-version">CRB점주용 · v1.11</p>
         <button class="side-logout" data-logout>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6"/></svg>
           로그아웃
@@ -548,6 +549,22 @@
         <div id="noticeList" class="notice-list"></div>
       </section>
 
+      <!-- ---------- sales issue (SI) ---------- -->
+      <section class="view" data-view="si">
+        <div class="view-head">
+          <div>
+            <p class="crumb">본사 소통 · sales issue</p>
+            <h1>sales issue (SI)</h1>
+            <p class="view-sub" id="siSub">본사가 올린 우리 지점 영업 이슈입니다. 확인한 글은 「읽음」으로 바뀝니다.</p>
+          </div>
+          <button class="btn btn-primary" id="siAddBtn" hidden>새 글 작성</button>
+        </div>
+
+        <div class="filter-row" id="siStoreChips" hidden></div>
+
+        <div id="siList" class="si-list"></div>
+      </section>
+
       <!-- ---------- 매뉴얼 ---------- -->
       <section class="view" data-view="manual">
         <div class="view-head">
@@ -610,6 +627,10 @@
             <p class="view-sub">본사에서 등록한 버거 · 사이드 조리 레시피입니다. 현장에서 임의로 바꾸지 마세요.</p>
           </div>
           <button class="btn btn-primary" id="recipeAdminBtn" hidden>레시피 관리</button>
+        </div>
+
+        <div class="manual-tools">
+          <div class="chip-row" id="recipeCatChips" role="tablist" aria-label="레시피 카테고리"></div>
         </div>
 
         <div id="recipeList" class="manual-sections"></div>
@@ -927,9 +948,9 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="data.js?v=20261129c"></script>
+<script src="data.js?v=20261201a"></script>
 <script src="order-guide-data.js?v=20261123e"></script>
-<script src="app.js?v=20261129c"></script>
+<script src="app.js?v=20261201a"></script>
 <script src="order-guide.js?v=20261123e"></script>
 </body>
 </html>

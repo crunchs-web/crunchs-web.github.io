@@ -594,6 +594,35 @@ textarea { resize: vertical; }
 .notice-article { font-size: 13.5px; line-height: 1.8; color: #26332C; white-space: pre-wrap; }
 .notice-article-meta { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
 
+/* ---------- sales issue (SI) ---------- */
+.si-list { display: grid; gap: 10px; }
+.si-card {
+  display: flex; flex-direction: column; gap: 6px; width: 100%; text-align: left;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 15px 16px;
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+.si-card:hover { border-color: var(--line-strong); box-shadow: var(--shadow-sm); }
+.si-card.is-unread { border-left: 3px solid var(--green-600); }
+.si-card-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.si-card-top .si-date { margin-left: auto; }
+.si-status { font-size: 10.5px; font-weight: 800; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+.si-status.is-unread { background: #FDEDEA; color: #B4432C; }
+.si-status.is-read { background: var(--green-50); color: var(--green-800); }
+.si-date { font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+.si-title { font-size: 14.5px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); }
+.si-snippet { font-size: 12.5px; color: var(--mute); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.si-card-foot { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.si-meta-item { font-size: 11.5px; color: var(--faint); }
+.si-chip-count { font-style: normal; font-weight: 800; opacity: .7; margin-left: 2px; }
+.si-article-meta { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+.si-article-title { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.45; margin-bottom: 14px; }
+.si-article-body { font-size: 13.5px; line-height: 1.8; color: #26332C; white-space: pre-wrap; }
+.si-popup-lead { font-size: 13px; color: var(--mute); margin-bottom: 12px; }
+.si-popup-list { display: grid; gap: 12px; max-height: 52vh; overflow: auto; padding-right: 2px; }
+.si-popup-item { border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: #FBFCF9; }
+.si-popup-item .si-article-title { font-size: 15px; margin-bottom: 8px; }
+.si-popup-item .si-article-body { max-height: 180px; overflow: auto; }
+
 /* 공지 첨부 사진 — 목록 썸네일 */
 .notice-thumb {
   position: relative; flex: none; width: 96px; height: 58px; border-radius: 10px; overflow: hidden;

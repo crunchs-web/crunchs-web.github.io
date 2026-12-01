@@ -45,7 +45,14 @@
     salesDash: [],
     salesMonth: '',
     salesStoreFilter: 'all',
-    salesLoading: false
+    salesLoading: false,
+    /* sales issue (SI) */
+    siIssues: [],
+    siReads: [],
+    siStoreFilter: 'all',
+    siPopupShown: false,
+    /* 조리 레시피 카테고리 */
+    recipeCat: '전체'
   };
 
   /* ---------- 유틸 ---------- */
@@ -162,7 +169,7 @@
     ['#kpiYesterdaySales', '#kpiYesterdayFoot', '#kpiMonthDelivery', '#kpiMonthDeliveryFoot', '#kpiUnread', '#kpiPosts', '#dashDate']
       .forEach((sel) => { const el = $(sel); if (el) el.textContent = sel === '#dashDate' ? '' : '—'; });
     /* 이전 계정(본사)의 글·발주 목록이 새 계정 화면에 잠깐 남지 않도록 목록도 비웁니다 */
-    ['#postList', '#dashOrders', '#dashNotices'].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = ''; });
+    ['#postList', '#dashOrders', '#dashNotices', '#siList'].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = ''; });
     $('#appView').hidden = false;
     $('#loginView').hidden = true;
     const label = session.role === 'hq'
@@ -219,6 +226,9 @@
     state.invites = [];
     state.sales = [];
     state.salesDash = [];
+    state.siIssues = [];
+    state.siReads = [];
+    state.siPopupShown = false;
     $('#appView').hidden = true;
     $('#loginView').hidden = false;
     const pw = $('#loginPassword');
@@ -361,6 +371,8 @@
     state.manuals = manuals;
     state.notices = await DB.listNotices();
     state.readIds = await DB.readState(isHQ() ? 'hq' : state.storeId);
+    state.siIssues = await DB.listSalesIssues();
+    state.siReads = await DB.listSalesIssueReads();
     state.posts = isHQ() ? await DB.listAllPosts() : await DB.listPosts(state.storeId);
     state.applications = isHQ() ? await DB.listApplications() : [];
     state.invites = isHQ() ? await DB.listInviteCodes() : [];
@@ -380,6 +392,7 @@
     renderCart();
     renderHistory();
     renderNotices();
+    renderSi();
     renderPosts();
     renderChecklist();
     renderChecklistProgress();
@@ -390,6 +403,10 @@
     const pending = state.orders.filter((o) => o.status === 'pending').length;
     const unread = state.notices.filter((n) => !state.readIds.includes(n.id)).length;
     const waiting = state.posts.filter((p) => p.comments.length === 0).length;
+    /* sales issue (SI) — 점주는 내 안읽음 글, 본사는 점주가 아직 안 읽은 글 수 */
+    const siUnread = isHQ()
+      ? state.siIssues.filter((i) => !siOwnerRead(i)).length
+      : siUnreadMine().length;
 
     const set = (id, value) => {
       const el = $(id);
@@ -400,6 +417,7 @@
     set('#badgeOrders', pending);
     set('#badgeNotices', unread);
     set('#badgeBoard', waiting);
+    set('#badgeSi', siUnread);
     $('#bellDot').hidden = unread === 0;
   }
 
@@ -827,6 +845,264 @@
       }, true);
   }
 
+  /* ---------- sales issue (SI) — 지점별 영업 이슈 ---------- */
+  /* 점주 화면: 내 지점 글 중 내가 안 읽은 것. 본사 화면: 지점 점주가 아직 안 읽은 것. */
+  function siReadMine(issueId) {
+    return state.siReads.some((r) => r.issueId === issueId && r.userId === state.userId);
+  }
+  function siUnreadMine() {
+    if (isHQ()) return [];
+    return state.siIssues.filter((i) => i.storeId === state.storeId && !siReadMine(i.id));
+  }
+  /* 해당 지점 점주(role='owner') 계정의 읽음 기록만 골라냅니다.
+     본사 계정이 글을 열어본 기록은 '점주 읽음'으로 잡히지 않도록 반드시 분리합니다. */
+  function siOwnerReads(issue) {
+    const ownerIds = (state.members || [])
+      .filter((m) => m.role === 'owner' && m.storeId === issue.storeId)
+      .map((m) => m.id);
+    return state.siReads.filter((r) => r.issueId === issue.id && (
+      ownerIds.length ? ownerIds.indexOf(r.userId) >= 0
+                      : (r.storeId === issue.storeId && r.userId !== state.userId)
+    ));
+  }
+  function siOwnerRead(issue) {
+    const found = siOwnerReads(issue);
+    if (!found.length) return null;
+    const latest = found.slice().sort((a, b) => new Date(b.readAt) - new Date(a.readAt))[0];
+    const owner = (state.members || []).find((m) => m.id === latest.userId);
+    return { readAt: latest.readAt, name: (owner && owner.ownerName) || '점주' };
+  }
+  /* 본사 지점 카테고리 — 지점 4곳을 글이 없는 곳까지 항상 보여 줍니다. */
+  function siStoreTabs() {
+    return STORE_PROFILES.map((s) => ({ id: s.id, name: s.name }));
+  }
+
+  function renderSi() {
+    const host = $('#siList');
+    if (!host) return;
+    const hq = isHQ();
+    const sub = $('#siSub');
+    if (sub) sub.textContent = hq
+      ? '지점별로 올린 영업 이슈와 각 지점 점주의 확인(읽음) 여부를 확인하세요.'
+      : '본사가 올린 우리 지점 영업 이슈입니다. 확인한 글은 「읽음」으로 바뀝니다.';
+    const addBtn = $('#siAddBtn');
+    if (addBtn) addBtn.hidden = !hq;
+
+    /* 본사: 지점별 카테고리(탭) */
+    const chipHost = $('#siStoreChips');
+    if (chipHost) {
+      chipHost.hidden = !hq;
+      if (hq) {
+        const tabs = [{ id: 'all', name: '전체' }].concat(siStoreTabs());
+        if (!tabs.some((t) => t.id === state.siStoreFilter)) state.siStoreFilter = 'all';
+        chipHost.innerHTML = tabs.map((t) => {
+          const count = t.id === 'all'
+            ? state.siIssues.length
+            : state.siIssues.filter((i) => i.storeId === t.id).length;
+          return '<button type="button" class="filter' + (t.id === state.siStoreFilter ? ' is-active' : '') + '" data-si-store="' + esc(t.id) + '" role="tab" aria-selected="' + (t.id === state.siStoreFilter) + '">' +
+            esc(t.name) + (count ? ' <em class="si-chip-count">' + count + '</em>' : '') + '</button>';
+        }).join('');
+      }
+    }
+
+    const list = hq
+      ? (state.siStoreFilter === 'all' ? state.siIssues : state.siIssues.filter((i) => i.storeId === state.siStoreFilter))
+      : state.siIssues.filter((i) => i.storeId === state.storeId);
+
+    if (!list.length) {
+      host.innerHTML = '<div class="empty-card"><span class="empty-emoji" aria-hidden="true">📋</span>' +
+        '<p class="empty-title">' + (hq ? '이 지점에 올린 영업 이슈가 없습니다.' : '우리 지점에 올라온 영업 이슈가 없습니다.') + '</p>' +
+        '<p class="empty-text">' + (hq ? '「새 글 작성」으로 지점별 영업 이슈를 올릴 수 있습니다.' : '본사가 영업 이슈를 올리면 로그인할 때 알려 드립니다.') + '</p></div>';
+      return;
+    }
+
+    host.innerHTML = list.map((i) => {
+      const ownRead = hq ? siOwnerRead(i) : null;
+      const unread = hq ? !ownRead : !siReadMine(i.id);
+      const badge = hq
+        ? (ownRead
+            ? '<span class="si-status is-read">점주 읽음</span>'
+            : '<span class="si-status is-unread">점주 안읽음</span>')
+        : (unread
+            ? '<span class="si-status is-unread">안읽음</span>'
+            : '<span class="si-status is-read">읽음</span>');
+      const foot = hq
+        ? (ownRead
+            ? '<span class="si-meta-item">' + esc(ownRead.name) + ' · ' + fmtDateTime(ownRead.readAt) + '</span>'
+            : '<span class="si-meta-item">점주가 아직 확인하지 않았습니다.</span>')
+        : (unread ? '<span class="si-meta-item">확인 전</span>' : '<span class="si-meta-item">확인 완료</span>');
+      return '<button type="button" class="si-card' + (unread ? ' is-unread' : '') + '" data-open-si="' + esc(i.id) + '">' +
+        '<span class="si-card-top">' +
+          badge +
+          (hq ? '<span class="mini-tag">' + esc(storeName(i.storeId)) + '</span>' : '') +
+          '<span class="si-date">' + esc(i.date ? i.date.replace(/-/g, '.') : '') + '</span>' +
+        '</span>' +
+        '<span class="si-title">' + esc(i.title) + '</span>' +
+        '<span class="si-snippet">' + esc(String(i.body || '').replace(/\n/g, ' ').slice(0, 90)) + '</span>' +
+        '<span class="si-card-foot">' + foot + '</span>' +
+      '</button>';
+    }).join('');
+  }
+
+  async function markSiRead(issue) {
+    if (isHQ()) return;
+    if (siReadMine(issue.id)) return;
+    state.siReads = await DB.markSalesIssueRead(issue);
+    renderSi();
+    renderBadges();
+  }
+
+  async function openSiDetail(id) {
+    const issue = state.siIssues.find((x) => x.id === id);
+    if (!issue) return;
+    if (!isHQ()) await markSiRead(issue);
+    const hq = isHQ();
+    const ownRead = hq ? siOwnerRead(issue) : null;
+    const actions = hq
+      ? '<div class="form-actions">' +
+          '<button class="btn btn-ghost is-danger" id="deleteSiBtn" type="button">삭제</button>' +
+          '<button class="btn btn-ghost" id="editSiBtn" type="button">수정</button>' +
+          '<button class="btn btn-primary" data-close-modal type="button">닫기</button></div>'
+      : '<div class="form-actions"><button class="btn btn-ghost" data-close-modal type="button">닫기</button></div>';
+    openModal('sales issue (SI)', '' +
+      '<div class="si-article-meta">' +
+        '<span class="mini-tag">' + esc(storeName(issue.storeId)) + '</span>' +
+        '<span class="si-date">대상일 ' + esc(issue.date ? issue.date.replace(/-/g, '.') : '-') + '</span>' +
+        (hq
+          ? (ownRead
+              ? '<span class="si-status is-read">점주 읽음</span><span class="si-date">' + esc(ownRead.name) + ' · ' + fmtDateTime(ownRead.readAt) + '</span>'
+              : '<span class="si-status is-unread">점주 안읽음</span>')
+          : '<span class="si-status is-read">읽음 처리됨</span>') +
+        (issue.updatedAt ? '<span class="si-date">수정 ' + fmtDateTime(issue.updatedAt) + '</span>' : '') +
+      '</div>' +
+      '<h3 class="si-article-title">' + esc(issue.title) + '</h3>' +
+      '<div class="si-article-body">' + esc(issue.body) + '</div>' +
+      actions);
+    if (hq) {
+      $('#editSiBtn').addEventListener('click', () => openSiForm(issue));
+      $('#deleteSiBtn').addEventListener('click', () => confirmDeleteSi(issue));
+    }
+  }
+
+  /* 로그인 직후 팝업 — 우리 지점 안 읽은 글이 있으면 한 번 띄웁니다. */
+  async function maybeShowSiPopup() {
+    if (isHQ() || state.siPopupShown) return false;
+    const unread = siUnreadMine();
+    if (!unread.length) return false;
+    state.siPopupShown = true;
+    openModal('sales issue (SI) 확인', '' +
+      '<p class="si-popup-lead">본사에서 올린 <b>우리 지점 영업 이슈 ' + unread.length + '건</b>을 아직 확인하지 않았습니다.</p>' +
+      '<div class="si-popup-list">' + unread.map((i) =>
+        '<article class="si-popup-item">' +
+          '<div class="si-article-meta"><span class="si-date">대상일 ' + esc(i.date ? i.date.replace(/-/g, '.') : '-') + '</span>' +
+            '<span class="si-status is-unread">안읽음</span></div>' +
+          '<h3 class="si-article-title">' + esc(i.title) + '</h3>' +
+          '<div class="si-article-body">' + esc(i.body) + '</div>' +
+        '</article>'
+      ).join('') + '</div>' +
+      '<div class="form-actions">' +
+        '<button class="btn btn-ghost" id="siPopupAll" type="button">전체 보기</button>' +
+        '<button class="btn btn-primary" id="siPopupConfirm" type="button">확인했습니다 (읽음 처리)</button>' +
+      '</div>');
+
+    const readAll = async () => {
+      for (const i of unread) {
+        if (!siReadMine(i.id)) state.siReads = await DB.markSalesIssueRead(i);
+      }
+      renderSi();
+      renderBadges();
+    };
+
+    $('#siPopupConfirm').addEventListener('click', async () => {
+      const btn = $('#siPopupConfirm');
+      btn.disabled = true;
+      btn.textContent = '처리 중…';
+      try {
+        await readAll();
+        closeModal();
+        toast('영업 이슈 ' + unread.length + '건을 읽음 처리했습니다.');
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = '확인했습니다 (읽음 처리)';
+        toast(err.message || '읽음 처리에 실패했습니다.');
+      }
+    });
+    $('#siPopupAll').addEventListener('click', async () => {
+      try { await readAll(); } catch (err) { /* 이동은 그대로 */ }
+      closeModal();
+      navigate('si');
+    });
+    return true;
+  }
+
+  /* 본사 글 작성·수정 모달 */
+  function openSiForm(issue) {
+    const editing = !!issue;
+    const today = new Date();
+    const todayISO = today.getFullYear() + '-' + pad2(today.getMonth() + 1) + '-' + pad2(today.getDate());
+    const storeId = editing ? issue.storeId : (state.siStoreFilter !== 'all' ? state.siStoreFilter : STORE_PROFILES[0].id);
+    openModal(editing ? 'SI 글 수정' : '새 SI 글 작성', '' +
+      '<div class="form-grid">' +
+        '<label class="field-label" for="siStore">지점</label>' +
+        '<select id="siStore">' + STORE_PROFILES.map((s) =>
+          '<option value="' + esc(s.id) + '"' + (s.id === storeId ? ' selected' : '') + '>' + esc(s.name) + '</option>'
+        ).join('') + '</select>' +
+        '<label class="field-label" for="siDate">대상일</label>' +
+        '<input class="text-input" type="date" id="siDate" value="' + esc(editing ? issue.date : todayISO) + '">' +
+        '<label class="field-label" for="siTitle">제목</label>' +
+        '<input class="text-input" id="siTitle" maxlength="120" placeholder="예) 12/1(월) 새벽 배송 지연 및 재고 확인 요청" value="' + esc(editing ? issue.title : '') + '">' +
+        '<label class="field-label" for="siBody">내용</label>' +
+        '<textarea class="text-input" id="siBody" rows="7" placeholder="점주가 확인해야 할 영업 이슈를 적어 주세요.">' + esc(editing ? issue.body : '') + '</textarea>' +
+        '<p class="field-hint">이 글은 선택한 지점 점주만 볼 수 있고, 본사 화면에서 점주가 읽었는지 표시됩니다.</p>' +
+        '<p class="form-error" id="siError"></p>' +
+      '</div>' +
+      '<div class="form-actions"><button class="btn btn-ghost" data-close-modal type="button">취소</button>' +
+      '<button class="btn btn-primary" id="saveSi" type="button">' + (editing ? '수정 저장' : '글 등록') + '</button></div>');
+    $('#siTitle').focus();
+    $('#saveSi').addEventListener('click', async () => {
+      const err = $('#siError');
+      const payload = {
+        storeId: $('#siStore').value,
+        date: $('#siDate').value || todayISO,
+        title: $('#siTitle').value.trim(),
+        body: $('#siBody').value.trim()
+      };
+      if (payload.title.length < 2) { err.textContent = '제목을 2자 이상 입력해 주세요.'; return; }
+      if (!payload.body) { err.textContent = '내용을 입력해 주세요.'; return; }
+      const btn = $('#saveSi');
+      btn.disabled = true;
+      btn.textContent = '저장 중…';
+      try {
+        if (editing) await DB.updateSalesIssue(issue.id, payload);
+        else await DB.createSalesIssue(payload);
+        closeModal();
+        await reloadSi();
+        toast(editing ? 'SI 글을 수정했습니다.' : 'SI 글을 등록했습니다.');
+        if (editing) await openSiDetail(issue.id);
+      } catch (saveErr) {
+        btn.disabled = false;
+        btn.textContent = editing ? '수정 저장' : '글 등록';
+        err.textContent = saveErr.message;
+      }
+    });
+  }
+
+  function confirmDeleteSi(issue) {
+    openConfirm('SI 글 삭제', '「' + esc(issue.title) + '」 글을 삭제합니다.<br>점주 화면에서도 바로 사라지고, 삭제한 글은 되돌릴 수 없습니다.', '삭제', async () => {
+      await DB.deleteSalesIssue(issue.id);
+      closeModal();
+      await reloadSi();
+      toast('SI 글을 삭제했습니다.');
+    }, true);
+  }
+
+  async function reloadSi() {
+    state.siIssues = await DB.listSalesIssues();
+    state.siReads = await DB.listSalesIssueReads();
+    renderSi();
+    renderBadges();
+  }
+
   /* ---------- 매뉴얼 · 레시피 ---------- */
   const MANUAL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 0-3 3z"/><path d="M17 7h2v16"/></svg>';
   const RECIPE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18"/><path d="M6 8h9l-1.5 3L15 14H6z"/></svg>';
@@ -951,17 +1227,62 @@
     ).join('');
   }
 
+  /* 조리 레시피 카테고리 — '버거'/'사이드'는 레시피가 0건이어도 항상 칩·선택지에 보입니다. */
+  const RECIPE_CATS = ['버거', '사이드'];
+  function recipeCategories() {
+    const seen = RECIPE_CATS.slice();
+    (state.manuals.recipe || []).forEach((r) => {
+      const c = r.category || '버거';
+      if (seen.indexOf(c) < 0) seen.push(c);
+    });
+    return seen;
+  }
+
   function renderRecipes() {
     const host = $('#recipeList');
     if (!host) return;
-    const list = state.manuals.recipe || [];
+    const all = state.manuals.recipe || [];
     const empty = $('#recipeEmpty');
-    if (empty) empty.hidden = list.length > 0;
+    if (empty) empty.hidden = all.length > 0;
     const btn = $('#recipeAdminBtn');
     if (btn) btn.hidden = !isHQ();
-    host.innerHTML = list.length
-      ? '<div class="manual-grid">' + list.map((r, i) => manualArticleCard(r, 'recipe', i === 0)).join('') + '</div>'
-      : '';
+
+    const cats = ['전체'].concat(recipeCategories());
+    if (cats.indexOf(state.recipeCat) < 0) state.recipeCat = '전체';
+    const chipHost = $('#recipeCatChips');
+    if (chipHost) {
+      chipHost.innerHTML = cats.map((c) => {
+        const count = c === '전체' ? all.length : all.filter((r) => (r.category || '버거') === c).length;
+        return '<button type="button" class="filter' + (c === state.recipeCat ? ' is-active' : '') + '" data-recipe-cat="' + esc(c) + '" role="tab" aria-selected="' + (c === state.recipeCat) + '">' +
+          esc(c) + (count ? ' <em class="si-chip-count">' + count + '</em>' : '') + '</button>';
+      }).join('');
+    }
+
+    const list = state.recipeCat === '전체' ? all : all.filter((r) => (r.category || '버거') === state.recipeCat);
+    if (!list.length) {
+      host.innerHTML = all.length
+        ? '<div class="empty-line">「' + esc(state.recipeCat) + '」 카테고리에 등록된 레시피가 없습니다.</div>'
+        : '';
+      return;
+    }
+
+    const groups = [];
+    list.forEach((r) => {
+      const name = r.category || '버거';
+      let g = groups.filter((x) => x.name === name)[0];
+      if (!g) { g = { name: name, list: [] }; groups.push(g); }
+      g.list.push(r);
+    });
+    let opened = false;
+    host.innerHTML = groups.map((g) =>
+      '<section class="manual-group">' +
+        '<div class="section-head"><h2>' + esc(g.name) + '</h2><span class="section-count">' + g.list.length + '개</span></div>' +
+        '<div class="manual-grid">' + g.list.map((r) => {
+          const open = !opened && state.recipeCat !== '전체' ? (opened = true) : false;
+          return manualArticleCard(r, 'recipe', open);
+        }).join('') + '</div>' +
+      '</section>'
+    ).join('');
   }
 
   function renderChecklist() {
@@ -1267,7 +1588,7 @@
         const rows = list.map((m, i) =>
           '<div class="admin-row" data-manual-row="' + esc(m.id) + '">' +
             '<span class="admin-index">' + (i + 1) + '</span>' +
-            (group === 'manual' ? '<span class="item-cat">' + esc(m.category || '기타') + '</span>' : '') +
+            (isDoc ? '<span class="item-cat">' + esc(m.category || (group === 'manual' ? '기타' : '버거')) + '</span>' : '' ) +
             '<span class="admin-row-main"><strong>' + esc(isDoc ? m.title : m.label) + '</strong>' +
               (isDoc && m.summary ? '<small>' + esc(m.summary) + '</small>' : '') + '</span>' +
             '<div class="admin-row-actions">' +
@@ -1464,12 +1785,16 @@
     const title = (isNew ? label + ' 추가' : label + ' 수정');
     const cats = manualCategories();
     const catValue = item ? (item.category || '') : (state.manualCat !== '전체' ? state.manualCat : (cats[0] || '기본 수칙'));
+    const recipeCatValue = item ? (item.category || '버거') : (state.recipeCat !== '전체' ? state.recipeCat : '버거');
     const fields = isDoc
       ? (group === 'manual'
           ? '<label class="field-label" for="manualCategory">카테고리</label>' +
             '<input class="text-input" id="manualCategory" list="manualCatOptions" maxlength="30" placeholder="예) 위생·교차오염" value="' + esc(catValue) + '">' +
             '<datalist id="manualCatOptions">' + cats.map((c) => '<option value="' + esc(c) + '"></option>').join('') + '</datalist>'
-          : '') +
+          : '<label class="field-label" for="manualCategory">카테고리</label>' +
+            '<select id="manualCategory">' + recipeCategories().map((c) =>
+              '<option value="' + esc(c) + '"' + (c === recipeCatValue ? ' selected' : '') + '>' + esc(c) + '</option>'
+            ).join('') + '</select>') +
         '<label class="field-label" for="manualTitle">제목</label>' +
         '<input class="text-input" id="manualTitle" maxlength="60" placeholder="' + (group === 'manual' ? '예) 손 씻기 타이밍과 표준 수세법' : '예) 핫크런치 치킨버거 조립') + '" value="' + esc(item ? item.title : prefill) + '">' +
         '<label class="field-label" for="manualSummary">한 줄 요약</label>' +
@@ -1496,6 +1821,8 @@
           const category = $('#manualCategory').value.trim();
           if (!category) { err.textContent = '카테고리를 입력해 주세요.'; return; }
           payload.category = category;
+        } else {
+          payload.category = $('#manualCategory').value || '버거';
         }
       } else {
         const itemLabel = $('#manualLabel').value.trim();
@@ -1994,6 +2321,7 @@
     window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
     if (view === 'manual') { renderManualList(); renderChecklist(); }
     if (view === 'recipe') renderRecipes();
+    if (view === 'si') renderSi();
     if (view === 'admin') renderAdmin();
     if (view === 'sales') loadSales();
     if (view === 'dashboard') { loadDashboardSales().then(renderDashboard); }
@@ -2046,6 +2374,8 @@
         await reloadAll();
         navigate('dashboard');
         toast(profile.role === 'hq' ? '본사 관리자로 로그인했습니다.' : (profile.storeName || storeName(profile.storeId)) + ' 점주로 로그인했습니다.');
+        /* 로그인 직후: 우리 지점 안 읽은 sales issue(SI)가 있으면 팝업으로 알립니다. */
+        try { await maybeShowSiPopup(); } catch (err) { /* 팝업 실패해도 로그인은 유지 */ }
       } catch (err) {
         errorBox.textContent = err.message || '로그인에 실패했습니다.';
         $('#loginPassword').value = '';
@@ -2140,6 +2470,13 @@
     if ($('#manualSearch')) $('#manualSearch').addEventListener('input', (e) => {
       state.manualSearch = e.target.value;
       renderManualList();
+    });
+    /* 조리 레시피 카테고리 */
+    if ($('#recipeCatChips')) $('#recipeCatChips').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-recipe-cat]');
+      if (!chip) return;
+      state.recipeCat = chip.dataset.recipeCat;
+      renderRecipes();
     });
     if ($('#recipeAdminBtn')) $('#recipeAdminBtn').addEventListener('click', () => {
       state.adminTab = 'recipes';
@@ -2253,6 +2590,19 @@
         detail.hidden = false;
         card.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
+    });
+
+    /* sales issue (SI) */
+    if ($('#siStoreChips')) $('#siStoreChips').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-si-store]');
+      if (!chip) return;
+      state.siStoreFilter = chip.dataset.siStore;
+      renderSi();
+    });
+    if ($('#siAddBtn')) $('#siAddBtn').addEventListener('click', () => openSiForm(null));
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-open-si]');
+      if (btn) openSiDetail(btn.dataset.openSi);
     });
 
     /* 공지 */
@@ -2651,6 +3001,7 @@
       try {
         await reloadAll();
         navigate('dashboard');
+        await maybeShowSiPopup();
       } catch (err) {
         toast(err.message || '데이터를 불러오지 못했습니다.');
       }

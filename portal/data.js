@@ -720,6 +720,12 @@ const SupabaseAdapter = (() => {
   const mapComment = (c) => ({ by: c.by_role, name: c.author_name, body: c.body, date: c.created_at });
   const mapPost = (r, comments) => ({ id: r.id, storeId: r.store_id, authorId: r.author_id || null, title: r.title, body: r.body || '', date: r.created_at, comments: comments || [] });
   const mapItem = (r) => ({ id: r.id, cat: r.cat, name: r.name, unit: r.unit || '', price: r.price, note: r.note || '상온', soldOut: !!r.sold_out });
+  /* sales issue (SI) — 지점별 영업 이슈 글 */
+  const mapIssue = (r) => ({
+    id: r.id, storeId: r.store_id, date: String(r.issue_date || '').slice(0, 10),
+    title: r.title || '', body: r.body || '',
+    createdBy: r.created_by || null, createdAt: r.created_at, updatedAt: r.updated_at || null
+  });
   const mapSale = (r) => ({
     id: r.id, storeId: r.store_id, date: String(r.sale_date || '').slice(0, 10),
     baemin: Number(r.baemin_sales) || 0, baeminOrders: Number(r.baemin_orders) || 0,
@@ -738,7 +744,7 @@ const SupabaseAdapter = (() => {
       };
     }
     if (r.kind === 'recipe') {
-      return { id: r.id, title: r.title || '', summary: r.summary || '', body: r.body || '' };
+      return { id: r.id, category: r.category || '버거', title: r.title || '', summary: r.summary || '', body: r.body || '' };
     }
     return { id: r.id, label: r.title || '' };
   };
@@ -1019,6 +1025,76 @@ const SupabaseAdapter = (() => {
         .upsert({ store_id: storeId, notice_id: noticeId }, { onConflict: 'store_id,notice_id', ignoreDuplicates: true });
       if (error) fail(error);
       return this.readState(storeId);
+    },
+
+    /* ======================================================================
+       sales issue (SI) — 지점별 영업 이슈
+       · 글 조회: RLS 가 점주는 자기 지점만, 본사는 전 지점을 돌려줍니다.
+       · 점주 읽음: sales_issue_reads 에 (글, 사용자) 한 줄. 한 번 생기면 read_at 유지.
+       ====================================================================== */
+    async listSalesIssues() {
+      const data = await rows(client.from('sales_issues').select('*')
+        .order('issue_date', { ascending: false })
+        .order('created_at', { ascending: false }));
+      return data.map(mapIssue);
+    },
+    async listSalesIssueReads() {
+      const data = await rows(client.from('sales_issue_reads').select('*').order('read_at', { ascending: false }));
+      return data.map((r) => ({ issueId: r.issue_id, userId: r.user_id, storeId: r.store_id, readAt: r.read_at }));
+    },
+    /* 본사 전용 — 지점 글 작성. RLS(sales_issues_insert_hq)가 hq 이외를 거부합니다. */
+    async createSalesIssue(issue) {
+      const p = issue || {};
+      const payload = {
+        store_id: p.storeId,
+        issue_date: p.date || new Date().toISOString().slice(0, 10),
+        title: String(p.title == null ? '' : p.title).trim(),
+        body: String(p.body == null ? '' : p.body).trim()
+      };
+      if (!payload.store_id) throw new Error('지점을 선택해 주세요.');
+      if (payload.title.length < 2) throw new Error('제목을 2자 이상 입력해 주세요.');
+      if (!payload.body) throw new Error('내용을 입력해 주세요.');
+      const data = await one(client.from('sales_issues').insert(payload).select().single());
+      return mapIssue(data);
+    },
+    /* 본사 전용 — 지점 글 수정 */
+    async updateSalesIssue(id, patch) {
+      const p = patch || {};
+      const body = { updated_at: new Date().toISOString() };
+      if (p.storeId !== undefined) body.store_id = p.storeId;
+      if (p.date !== undefined) body.issue_date = p.date;
+      if (p.title !== undefined) {
+        const title = String(p.title == null ? '' : p.title).trim();
+        if (title.length < 2) throw new Error('제목을 2자 이상 입력해 주세요.');
+        body.title = title;
+      }
+      if (p.body !== undefined) {
+        const text = String(p.body == null ? '' : p.body).trim();
+        if (!text) throw new Error('내용을 입력해 주세요.');
+        body.body = text;
+      }
+      const data = await one(client.from('sales_issues').update(body).eq('id', id).select().maybeSingle());
+      if (!data) throw new Error('글을 수정하지 못했습니다. 본사 관리자 계정으로 다시 시도해 주세요.');
+      return mapIssue(data);
+    },
+    /* 본사 전용 — 지점 글 삭제. 읽음 기록은 ON DELETE CASCADE 로 함께 정리됩니다. */
+    async deleteSalesIssue(id) {
+      const data = await rows(client.from('sales_issues').delete().eq('id', id).select());
+      if (!data.length) throw new Error('글을 삭제하지 못했습니다. 본사 관리자 계정으로 다시 시도해 주세요.');
+      return true;
+    },
+    /* 점주·본사 — 본인 읽음 처리(한 번만 기록, 재호출해도 read_at 유지) */
+    async markSalesIssueRead(issue) {
+      const session = await this.session();
+      if (!session) throw new Error('로그인 상태가 아닙니다. 다시 로그인해 주세요.');
+      const { error } = await client.from('sales_issue_reads').upsert({
+        issue_id: issue.id,
+        user_id: session.user.id,
+        store_id: issue.storeId,
+        read_at: new Date().toISOString()
+      }, { onConflict: 'issue_id,user_id', ignoreDuplicates: true });
+      if (error) fail(error);
+      return this.listSalesIssueReads();
     },
 
     /* ======================================================================
@@ -1315,7 +1391,9 @@ const SupabaseAdapter = (() => {
         title,
         summary: isDoc ? String(payload.summary == null ? '' : payload.summary).trim() : null,
         body: isDoc ? String(payload.body == null ? (payload.desc == null ? '' : payload.desc) : payload.body).trim() : null,
-        category: group === 'manual' ? (String(payload.category == null ? '' : payload.category).trim() || '기본 수칙') : null,
+        category: isDoc
+          ? (String(payload.category == null ? '' : payload.category).trim() || (group === 'manual' ? '기본 수칙' : '버거'))
+          : null,
         sort
       };
       const row = await one(client.from('manual_items').insert(record).select().single());
@@ -1337,8 +1415,8 @@ const SupabaseAdapter = (() => {
           const src = p.body !== undefined ? p.body : p.desc;
           body.body = String(src == null ? '' : src).trim();
         }
-        if (group === 'manual' && p.category !== undefined) {
-          body.category = String(p.category == null ? '' : p.category).trim() || '기본 수칙';
+        if (isDoc && p.category !== undefined) {
+          body.category = String(p.category == null ? '' : p.category).trim() || (group === 'manual' ? '기본 수칙' : '버거');
         }
       } else if (p.label !== undefined) {
         const l = String(p.label || '').trim();
