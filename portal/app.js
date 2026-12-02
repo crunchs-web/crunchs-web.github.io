@@ -1242,8 +1242,8 @@
     ).join('');
   }
 
-  /* 조리 레시피 카테고리 — '버거'/'사이드'는 레시피가 0건이어도 항상 칩·선택지에 보입니다. */
-  const RECIPE_CATS = ['버거', '사이드'];
+  /* 조리 레시피 카테고리 — '버거'/'사이드'/'핫도그'는 레시피가 0건이어도 항상 칩·선택지에 보입니다. */
+  const RECIPE_CATS = ['버거', '사이드', '핫도그'];
   function recipeCategories() {
     const seen = RECIPE_CATS.slice();
     (state.manuals.recipe || []).forEach((r) => {
