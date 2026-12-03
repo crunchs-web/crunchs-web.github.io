@@ -675,6 +675,47 @@ const LocalAdapter = (() => {
       });
     },
 
+    /* --- 점별서류등록 (개발용) — 사진은 브라우저 안에서 data URL 로 보관 --- */
+    async listStoreDocuments() {
+      return read('storeDocuments', []).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    },
+    async createStoreDocument(doc) {
+      const all = read('storeDocuments', []);
+      const row = {
+        id: doc.id || uid('doc'), storeId: doc.storeId, docType: doc.docType,
+        crewName: doc.crewName || '', memo: doc.memo || '',
+        images: Array.isArray(doc.images) ? doc.images.slice() : [],
+        uploadedBy: null, uploaderName: '개발용', createdAt: new Date().toISOString()
+      };
+      all.push(row);
+      write('storeDocuments', all);
+      return row;
+    },
+    async uploadStoreDocumentImage(storeId, docId, blob, index) {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('사진을 읽지 못했습니다.'));
+        reader.readAsDataURL(blob);
+      });
+      return 'local:' + docId + ':' + (Number(index) || 0) + ':' + dataUrl;
+    },
+    async deleteStoreDocFiles() { return true; },
+    async deleteStoreDocument(doc) {
+      const all = read('storeDocuments', []).filter((d) => d.id !== doc.id);
+      write('storeDocuments', all);
+      return true;
+    },
+    async storeDocImageUrls(paths) {
+      const map = {};
+      (paths || []).forEach((p) => {
+        if (!p) return;
+        const m = String(p).match(/^local:[^:]+:\d+:(.*)$/s);
+        map[p] = m ? m[1] : p;
+      });
+      return map;
+    },
+
     /* --- 매뉴얼 체크리스트 (매장별 체크 상태) --- */
     async getChecklist(storeId) {      return read('checklist:' + storeId, {});
     },
@@ -735,6 +776,15 @@ const SupabaseAdapter = (() => {
     hall: Number(r.hall_sales) || 0, hallOrders: Number(r.hall_orders) || 0,
     total: Number(r.total_sales) || 0, memo: r.memo || '',
     updatedAt: r.updated_at || null
+  });
+  /* 점별서류등록 — 보건증 · 크루파일 */
+  const DOC_BUCKET = 'store-documents';
+  const mapDoc = (r) => ({
+    id: r.id, storeId: r.store_id, docType: r.doc_type,
+    crewName: r.crew_name || '', memo: r.memo || '',
+    images: Array.isArray(r.images) ? r.images.filter(Boolean) : [],
+    uploadedBy: r.uploaded_by || null, uploaderName: r.uploader_name || '',
+    createdAt: r.created_at, updatedAt: r.updated_at || null
   });
   const mapManual = (r) => {
     if (r.kind === 'manual') {
@@ -1642,6 +1692,88 @@ const SupabaseAdapter = (() => {
         fail(error, '매출을 저장하지 못했습니다.');
       }
       return mapSale(Array.isArray(data) ? data[0] : data);
+    },
+
+    /* ======================================================================
+       점별서류등록 (보건증 · 크루파일)
+       · 조회/등록/삭제 권한은 DB RLS가 정합니다:
+         점주 = 본인 지점만 / 본사(is_hq) = 전 지점.
+       · 사진은 비공개 버킷 'store-documents' 의 {store_id}/{문서id}/{n}.jpg 에
+         올리고, 화면에는 1시간짜리 서명 URL로만 표시합니다.
+         Storage 정책도 같은 기준이라 남의 지점 사진은 서명 URL도 받을 수 없습니다.
+       ====================================================================== */
+    async listStoreDocuments() {
+      const data = await rows(client.from('store_documents').select('*')
+        .order('created_at', { ascending: false }));
+      return data.map(mapDoc);
+    },
+    async createStoreDocument(doc) {
+      const p = doc || {};
+      const images = Array.isArray(p.images) ? p.images.filter(Boolean) : [];
+      if (!p.storeId) throw new Error('지점을 선택해 주세요.');
+      if (!images.length) throw new Error('사진을 1장 이상 올려 주세요.');
+      if (images.length > 10) throw new Error('사진은 최대 10장까지 올릴 수 있습니다.');
+      const payload = {
+        store_id: p.storeId,
+        doc_type: p.docType === 'crew_file' ? 'crew_file' : 'health_cert',
+        crew_name: String(p.crewName == null ? '' : p.crewName).trim().slice(0, 40),
+        memo: String(p.memo == null ? '' : p.memo).trim().slice(0, 200),
+        images
+      };
+      if (p.id) payload.id = p.id;
+      const data = await one(client.from('store_documents').insert(payload).select().single());
+      return mapDoc(data);
+    },
+    /* 사진 1장 업로드 (브라우저에서 축소한 JPEG Blob) → 저장 경로 반환 */
+    async uploadStoreDocumentImage(storeId, docId, blob, index) {
+      const safeStore = String(storeId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      const safeDoc = String(docId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!safeStore || !safeDoc) throw new Error('서류 정보가 올바르지 않습니다.');
+      const path = safeStore + '/' + safeDoc + '/' + Date.now().toString(36) + '-' + (Number(index) || 0) + '.jpg';
+      const { error } = await client.storage.from(DOC_BUCKET).upload(path, blob, {
+        contentType: 'image/jpeg', cacheControl: '3600', upsert: false
+      });
+      if (error) {
+        const raw = error.message || '';
+        if (/row-level security|policy|not authorized|denied/i.test(raw)) throw new Error('사진을 올릴 권한이 없습니다. 본인 지점 서류만 등록할 수 있습니다.');
+        if (/bucket not found/i.test(raw)) throw new Error('사진 저장소가 아직 준비되지 않았습니다. 본사에 문의해 주세요.');
+        fail(error, '사진 업로드에 실패했습니다.');
+      }
+      return path;
+    },
+    /* 등록 전에 올리다 만 사진 정리 */
+    async deleteStoreDocFiles(paths) {
+      const list = (Array.isArray(paths) ? paths : []).filter(Boolean);
+      if (!list.length) return true;
+      await client.storage.from(DOC_BUCKET).remove(list);
+      return true;
+    },
+    /* 서류 삭제 — 행을 지운 뒤 사진 파일도 지웁니다(권한은 RLS가 판단). */
+    async deleteStoreDocument(doc) {
+      if (!doc || !doc.id) throw new Error('삭제할 서류를 찾지 못했습니다.');
+      const data = await rows(client.from('store_documents').delete().eq('id', doc.id).select());
+      if (!data.length) throw new Error('서류를 삭제하지 못했습니다. 본인 지점 서류만 삭제할 수 있습니다.');
+      const imgs = (doc.images || []).filter(Boolean);
+      if (imgs.length) {
+        const { error } = await client.storage.from(DOC_BUCKET).remove(imgs);
+        if (error) { /* 행은 이미 지워졌습니다. 파일만 남으면 본사가 정리합니다. */ }
+      }
+      return true;
+    },
+    /* 비공개 버킷 사진 → 1시간 서명 URL (경로→URL) */
+    async storeDocImageUrls(paths) {
+      const list = (Array.isArray(paths) ? paths : []).filter(Boolean);
+      const map = {};
+      if (!list.length) return map;
+      const { data, error } = await client.storage.from(DOC_BUCKET).createSignedUrls(list, 3600);
+      if (error) {
+        fail(error, '서류 사진을 불러오지 못했습니다.');
+      }
+      (data || []).forEach((r) => {
+        if (r && r.path && r.signedUrl) map[r.path] = r.signedUrl;
+        else if (r && r.error) { /* 권한 없는 경로 */ }
+      });
+      return map;
     },
 
     /* ======================================================================

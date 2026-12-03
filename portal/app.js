@@ -51,6 +51,12 @@
     siReads: [],
     siStoreFilter: 'all',
     siPopupShown: false,
+    /* 점별서류등록 */
+    docs: [],
+    docUrls: {},
+    docTypeFilter: 'all',
+    docStoreFilter: 'all',
+    docsLoading: false,
     /* 조리 레시피 카테고리 */
     recipeCat: '전체'
   };
@@ -169,7 +175,11 @@
     ['#kpiYesterdaySales', '#kpiYesterdayFoot', '#kpiMonthDelivery', '#kpiMonthDeliveryFoot', '#kpiUnread', '#kpiPosts', '#dashDate']
       .forEach((sel) => { const el = $(sel); if (el) el.textContent = sel === '#dashDate' ? '' : '—'; });
     /* 이전 계정(본사)의 글·발주 목록이 새 계정 화면에 잠깐 남지 않도록 목록도 비웁니다 */
-    ['#postList', '#dashOrders', '#dashNotices', '#siList'].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = ''; });
+    ['#postList', '#dashOrders', '#dashNotices', '#siList', '#docList'].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = ''; });
+    state.docs = [];
+    state.docUrls = {};
+    state.docStoreFilter = 'all';
+    state.docTypeFilter = 'all';
     $('#appView').hidden = false;
     $('#loginView').hidden = true;
     const label = session.role === 'hq'
@@ -373,6 +383,7 @@
     state.readIds = await DB.readState(isHQ() ? 'hq' : state.storeId);
     state.siIssues = await DB.listSalesIssues();
     state.siReads = await DB.listSalesIssueReads();
+    await loadDocs();
     state.posts = isHQ() ? await DB.listAllPosts() : await DB.listPosts(state.storeId);
     state.applications = isHQ() ? await DB.listApplications() : [];
     state.invites = isHQ() ? await DB.listInviteCodes() : [];
@@ -1116,6 +1127,277 @@
     state.siReads = await DB.listSalesIssueReads();
     renderSi();
     renderBadges();
+  }
+
+  /* ---------- 점별서류등록 (보건증 · 크루파일) ---------- */
+  const DOC_TYPES = [
+    { id: 'health_cert', label: '보건증', desc: '건강진단결과서(보건증)' },
+    { id: 'crew_file', label: '크루파일', desc: '크루 인적서류·계약서 등' }
+  ];
+  const docTypeLabel = (id) => (DOC_TYPES.find((t) => t.id === id) || {}).label || '서류';
+
+  /* 사진을 올리기 전에 브라우저에서 줄입니다(최대 1400px, JPEG 0.82).
+     휴대폰 원본(수 MB) 그대로 올려 무료 저장공간을 쓰지 않도록 합니다. */
+  function shrinkImage(file, maxSide, quality) {
+    const MAX = maxSide || 1400;
+    const Q = quality || 0.82;
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, MAX / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+          const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+          const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          URL.revokeObjectURL(url);
+          canvas.toBlob((blob) => {
+            if (blob) resolve(blob);
+            else reject(new Error('사진 변환에 실패했습니다. 다른 사진으로 다시 시도해 주세요.'));
+          }, 'image/jpeg', Q);
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('사진을 읽지 못했습니다. JPG·PNG 사진으로 다시 선택해 주세요.'));
+      };
+      img.src = url;
+    });
+  }
+
+  function newDocId() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      const v = c === 'x' ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
+  async function loadDocs() {
+    state.docsLoading = true;
+    try {
+      state.docs = await DB.listStoreDocuments();
+      const paths = [];
+      state.docs.forEach((d) => (d.images || []).forEach((p) => { if (p && paths.indexOf(p) < 0) paths.push(p); }));
+      state.docUrls = paths.length ? await DB.storeDocImageUrls(paths) : {};
+    } catch (err) {
+      state.docs = [];
+      state.docUrls = {};
+      toast(err.message || '서류 목록을 불러오지 못했습니다.');
+    } finally {
+      state.docsLoading = false;
+    }
+    renderDocs();
+  }
+
+  function renderDocs() {
+    const host = $('#docList');
+    if (!host) return;
+    const hq = isHQ();
+    const sub = $('#docsSub');
+    if (sub) sub.textContent = hq
+      ? '지점별로 등록된 보건증·크루파일을 확인하고, 지점을 골라 등록할 수 있습니다.'
+      : '우리 지점의 보건증·크루파일을 사진으로 등록해 두면 언제든 확인할 수 있습니다.';
+
+    /* 서류 종류 필터 */
+    $$('#docTypeChips .filter').forEach((b) => b.classList.toggle('is-active', b.dataset.docType === state.docTypeFilter));
+
+    /* 본사: 지점 필터 */
+    const chips = $('#docStoreChips');
+    if (chips) {
+      chips.hidden = !hq;
+      if (hq) {
+        const tabs = [{ id: 'all', name: '전체' }].concat(STORE_PROFILES.map((s) => ({ id: s.id, name: s.name })));
+        if (!tabs.some((t) => t.id === state.docStoreFilter)) state.docStoreFilter = 'all';
+        chips.innerHTML = tabs.map((t) => {
+          const count = t.id === 'all' ? state.docs.length : state.docs.filter((d) => d.storeId === t.id).length;
+          return '<button type="button" class="filter' + (t.id === state.docStoreFilter ? ' is-active' : '') + '" data-doc-store="' + esc(t.id) + '" role="tab" aria-selected="' + (t.id === state.docStoreFilter) + '">' +
+            esc(t.name) + (count ? ' <em class="si-chip-count">' + count + '</em>' : '') + '</button>';
+        }).join('');
+      }
+    }
+
+    const list = state.docs.filter((d) => {
+      if (state.docTypeFilter !== 'all' && d.docType !== state.docTypeFilter) return false;
+      if (hq && state.docStoreFilter !== 'all' && d.storeId !== state.docStoreFilter) return false;
+      return true;
+    });
+
+    if (!list.length) {
+      host.innerHTML = '<div class="empty-card"><span class="empty-emoji" aria-hidden="true">📄</span>' +
+        '<p class="empty-title">' + (state.docsLoading ? '불러오는 중…' : '등록된 서류가 없습니다.') + '</p>' +
+        '<p class="empty-text">' + (hq
+          ? '「등록」을 눌러 지점을 고르고 보건증·크루파일 사진을 올려 주세요.'
+          : '「등록」을 눌러 보건증·크루파일 사진을 올려 주세요.') + '</p></div>';
+      return;
+    }
+
+    host.innerHTML = list.map((d) => {
+      const imgs = (d.images || []).map((p) => state.docUrls[p]).filter(Boolean);
+      const thumb = imgs.length
+        ? '<button type="button" class="sd-thumb" data-doc-photo="' + esc(d.id) + '" aria-label="사진 크게 보기">' +
+            '<img src="' + esc(imgs[0]) + '" alt="' + esc(docTypeLabel(d.docType)) + ' 사진" loading="lazy" decoding="async">' +
+            (imgs.length > 1 ? '<span class="sd-photo-count">사진 ' + imgs.length + '</span>' : '') +
+          '</button>'
+        : '<span class="sd-thumb sd-thumb--empty" aria-hidden="true">📷</span>';
+      const typeClass = d.docType === 'health_cert' ? ' is-health' : ' is-crew';
+      const line = d.crewName ? esc(d.crewName) : docTypeLabel(d.docType) + ' 사진';
+      const memo = d.memo ? '<span class="sd-memo">' + esc(d.memo) + '</span>' : '';
+      return '<article class="sd-card">' +
+        thumb +
+        '<div class="sd-main">' +
+          '<div class="sd-top">' +
+            '<span class="sd-type' + typeClass + '">' + esc(docTypeLabel(d.docType)) + '</span>' +
+            (hq ? '<span class="mini-tag">' + esc(storeName(d.storeId)) + '</span>' : '') +
+            '<span class="sd-date">' + fmtDate(d.createdAt) + '</span>' +
+          '</div>' +
+          '<p class="sd-name">' + line + memo + '</p>' +
+          '<p class="sd-meta">등록 ' + esc(d.uploaderName || (hq ? '본사' : '점주')) + ' · ' + fmtDateTime(d.createdAt) + '</p>' +
+        '</div>' +
+        '<button type="button" class="sd-del" data-doc-delete="' + esc(d.id) + '" aria-label="서류 삭제">삭제</button>' +
+      '</article>';
+    }).join('');
+  }
+
+  function openDocForm() {
+    const hq = isHQ();
+    const defaultStore = hq
+      ? (state.docStoreFilter !== 'all' ? state.docStoreFilter : STORE_PROFILES[0].id)
+      : state.storeId;
+    const storeField = hq
+      ? '<label class="field-label" for="docStore">지점</label>' +
+        '<select id="docStore">' + STORE_PROFILES.map((s) =>
+          '<option value="' + esc(s.id) + '"' + (s.id === defaultStore ? ' selected' : '') + '>' + esc(s.name) + '</option>'
+        ).join('') + '</select>'
+      : '<p class="hint-box">' + esc(storeName(state.storeId)) + ' 명의로 등록됩니다. 다른 지점 서류는 볼 수 없습니다.</p>';
+
+    openModal('서류 등록', '' +
+      '<div class="form-grid">' +
+        storeField +
+        '<label class="field-label" style="margin-top:10px">서류 종류</label>' +
+        '<div class="sd-type-pick" id="docTypePick">' +
+          DOC_TYPES.map((t, i) =>
+            '<label class="sd-type-opt">' +
+              '<input type="radio" name="docType" value="' + esc(t.id) + '"' + (i === 0 ? ' checked' : '') + '>' +
+              '<span class="sd-type-box"><strong>' + (i + 1) + '. ' + esc(t.label) + '</strong><small>' + esc(t.desc) + '</small></span>' +
+            '</label>'
+          ).join('') +
+        '</div>' +
+        '<label class="field-label" for="docCrew" style="margin-top:12px">이름 · 메모 (선택)</label>' +
+        '<input class="text-input" id="docCrew" maxlength="40" placeholder="예) 김크루 / 2026-12-01 발급">' +
+        '<label class="field-label" for="docFiles" style="margin-top:12px">사진</label>' +
+        '<div class="sd-picker">' +
+          '<input type="file" id="docFiles" accept="image/*" multiple hidden>' +
+          '<button type="button" class="btn btn-ghost sd-pick-btn" id="docPickBtn">' +
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg>' +
+            '사진 선택 · 촬영' +
+          '</button>' +
+          '<small id="docPickHint">여러 장 선택할 수 있습니다. (최대 10장)</small>' +
+        '</div>' +
+        '<div class="sd-previews" id="docPreviews"></div>' +
+        '<p class="form-error" id="docError"></p>' +
+      '</div>' +
+      '<div class="form-actions"><button class="btn btn-ghost" data-close-modal type="button">취소</button>' +
+      '<button class="btn btn-primary" id="saveDoc" type="button">등록</button></div>');
+
+    const pending = [];
+    const MAX_IMAGES = 10;
+
+    function renderPreviews() {
+      const host = $('#docPreviews');
+      if (!host) return;
+      host.innerHTML = pending.map((p, i) =>
+        '<div class="sd-preview">' +
+          '<img src="' + esc(p.preview) + '" alt="선택한 사진 ' + (i + 1) + '">' +
+          '<button type="button" class="sd-preview-remove" data-doc-unpick="' + i + '" aria-label="사진 빼기">✕</button>' +
+        '</div>'
+      ).join('');
+      const hint = $('#docPickHint');
+      if (hint) hint.textContent = pending.length
+        ? '선택한 사진 ' + pending.length + '장 · 최대 ' + MAX_IMAGES + '장'
+        : '여러 장 선택할 수 있습니다. (최대 ' + MAX_IMAGES + '장)';
+    }
+
+    $('#docPickBtn').addEventListener('click', () => $('#docFiles').click());
+    $('#docFiles').addEventListener('change', (e) => {
+      const files = Array.from(e.target.files || []);
+      const room = MAX_IMAGES - pending.length;
+      files.slice(0, Math.max(0, room)).forEach((file) => {
+        if (!/^image\//.test(file.type)) return;
+        pending.push({ file, preview: URL.createObjectURL(file) });
+      });
+      if (files.length > room) $('#docError').textContent = '사진은 최대 ' + MAX_IMAGES + '장까지 올릴 수 있습니다.';
+      else $('#docError').textContent = '';
+      e.target.value = '';
+      renderPreviews();
+    });
+    $('#docPreviews').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-doc-unpick]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.docUnpick);
+      const item = pending[idx];
+      if (item) URL.revokeObjectURL(item.preview);
+      pending.splice(idx, 1);
+      renderPreviews();
+    });
+
+    $('#saveDoc').addEventListener('click', async () => {
+      const err = $('#docError');
+      err.textContent = '';
+      const storeId = hq ? $('#docStore').value : state.storeId;
+      const checked = $('#docTypePick input[name="docType"]:checked');
+      const docType = checked ? checked.value : 'health_cert';
+      const crewName = $('#docCrew').value.trim();
+      if (!storeId) { err.textContent = '지점을 선택해 주세요.'; return; }
+      if (!pending.length) { err.textContent = '사진을 1장 이상 선택해 주세요.'; return; }
+
+      const btn = $('#saveDoc');
+      btn.disabled = true;
+      const docId = newDocId();
+      const paths = [];
+      try {
+        for (let i = 0; i < pending.length; i += 1) {
+          btn.textContent = '사진 올리는 중… (' + (i + 1) + '/' + pending.length + ')';
+          const blob = await shrinkImage(pending[i].file, 1400, 0.82);
+          const path = await DB.uploadStoreDocumentImage(storeId, docId, blob, i);
+          paths.push(path);
+        }
+        btn.textContent = '등록 중…';
+        await DB.createStoreDocument({ id: docId, storeId, docType, crewName, memo: '', images: paths });
+        pending.forEach((p) => URL.revokeObjectURL(p.preview));
+        closeModal();
+        if (hq && state.docStoreFilter !== 'all' && state.docStoreFilter !== storeId) state.docStoreFilter = storeId;
+        await loadDocs();
+        toast(docTypeLabel(docType) + '를 등록했습니다.');
+      } catch (e2) {
+        btn.disabled = false;
+        btn.textContent = '등록';
+        err.textContent = e2.message || '등록에 실패했습니다.';
+        if (paths.length) {
+          try { await DB.deleteStoreDocFiles(paths); } catch (e3) { /* 남은 파일은 본사가 정리 */ }
+        }
+      }
+    });
+  }
+
+  function confirmDeleteDoc(doc) {
+    openConfirm('서류 삭제',
+      '「' + esc(storeName(doc.storeId) + ' · ' + docTypeLabel(doc.docType)) + '」 서류 사진 ' + (doc.images || []).length + '장을 삭제합니다.<br>삭제한 사진은 되돌릴 수 없습니다.',
+      '삭제', async () => {
+        await DB.deleteStoreDocument(doc);
+        closeModal();
+        await loadDocs();
+        toast('서류를 삭제했습니다.');
+      }, true);
   }
 
   /* ---------- 매뉴얼 · 레시피 ---------- */
@@ -2339,6 +2621,7 @@
     if (view === 'si') renderSi();
     if (view === 'admin') renderAdmin();
     if (view === 'sales') loadSales();
+    if (view === 'docs') loadDocs();
     if (view === 'dashboard') { loadDashboardSales().then(renderDashboard); }
   }
 
@@ -2619,6 +2902,36 @@
     document.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-open-si]');
       if (btn) openSiDetail(btn.dataset.openSi);
+    });
+
+    /* 점별서류등록 */
+    if ($('#docAddBtn')) $('#docAddBtn').addEventListener('click', openDocForm);
+    if ($('#docTypeChips')) $('#docTypeChips').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-doc-type]');
+      if (!chip) return;
+      state.docTypeFilter = chip.dataset.docType;
+      renderDocs();
+    });
+    if ($('#docStoreChips')) $('#docStoreChips').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-doc-store]');
+      if (!chip) return;
+      state.docStoreFilter = chip.dataset.docStore;
+      renderDocs();
+    });
+    if ($('#docList')) $('#docList').addEventListener('click', (e) => {
+      const photo = e.target.closest('[data-doc-photo]');
+      if (photo) {
+        const doc = state.docs.find((d) => d.id === photo.dataset.docPhoto);
+        if (!doc) return;
+        const urls = (doc.images || []).map((p) => state.docUrls[p]).filter(Boolean);
+        if (urls.length) openLightbox(urls, 0, storeName(doc.storeId) + ' · ' + docTypeLabel(doc.docType));
+        return;
+      }
+      const del = e.target.closest('[data-doc-delete]');
+      if (del) {
+        const doc = state.docs.find((d) => d.id === del.dataset.docDelete);
+        if (doc) confirmDeleteDoc(doc);
+      }
     });
 
     /* 공지 */
