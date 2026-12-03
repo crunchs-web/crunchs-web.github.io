@@ -1377,7 +1377,7 @@
         closeModal();
         if (hq && state.docStoreFilter !== 'all' && state.docStoreFilter !== storeId) state.docStoreFilter = storeId;
         await loadDocs();
-        toast(docTypeLabel(docType) + '를 등록했습니다.');
+        toast(docTypeLabel(docType) + ' 사진을 등록했습니다.');
       } catch (e2) {
         btn.disabled = false;
         btn.textContent = '등록';
