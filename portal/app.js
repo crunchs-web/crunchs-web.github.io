@@ -180,11 +180,14 @@
     ['#kpiYesterdaySales', '#kpiYesterdayFoot', '#kpiMonthDelivery', '#kpiMonthDeliveryFoot', '#kpiUnread', '#kpiPosts', '#dashDate']
       .forEach((sel) => { const el = $(sel); if (el) el.textContent = sel === '#dashDate' ? '' : '—'; });
     /* 이전 계정(본사)의 글·발주 목록이 새 계정 화면에 잠깐 남지 않도록 목록도 비웁니다 */
-    ['#postList', '#dashOrders', '#dashNotices', '#siList', '#docList'].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = ''; });
+    ['#postList', '#dashOrders', '#dashNotices', '#siList', '#docList', '#opsList'].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = ''; });
     state.docs = [];
     state.docUrls = {};
     state.docStoreFilter = 'all';
     state.docTypeFilter = 'all';
+    state.ops = [];
+    state.opsStoreFilter = 'all';
+    state.opsTypeFilter = 'all';
     $('#appView').hidden = false;
     $('#loginView').hidden = true;
     const label = session.role === 'hq'
