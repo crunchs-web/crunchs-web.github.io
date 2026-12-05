@@ -786,6 +786,14 @@ const SupabaseAdapter = (() => {
     uploadedBy: r.uploaded_by || null, uploaderName: r.uploader_name || '',
     createdAt: r.created_at, updatedAt: r.updated_at || null
   });
+  /* Ops — 매장 운영 단축·연장 글 */
+  const mapOps = (r) => ({
+    id: r.id, storeId: r.store_id, storeName: r.store_name || '',
+    authorId: r.author_id || null, authorName: r.author_name || '',
+    templateType: r.template_type === 'extend' ? 'extend' : (r.template_type === 'custom' ? 'custom' : 'shorten'),
+    title: r.title || '', content: r.content || '', status: r.status || '접수',
+    createdAt: r.created_at, updatedAt: r.updated_at || null
+  });
   const mapManual = (r) => {
     if (r.kind === 'manual') {
       return {
@@ -1774,6 +1782,42 @@ const SupabaseAdapter = (() => {
         else if (r && r.error) { /* 권한 없는 경로 */ }
       });
       return map;
+    },
+
+    /* ======================================================================
+       Ops — 매장 운영 단축·연장 등록
+       · 조회/작성/삭제 권한은 DB RLS가 정합니다:
+         점주 = 본인 지점만 / 본사(is_hq) = 전 지점.
+       ====================================================================== */
+    async listOpsPosts() {
+      const data = await rows(client.from('ops_posts').select('*')
+        .order('created_at', { ascending: false }));
+      return data.map(mapOps);
+    },
+    async createOpsPost(post) {
+      const p = post || {};
+      if (!p.storeId) throw new Error('지점을 선택해 주세요.');
+      const title = String(p.title == null ? '' : p.title).trim();
+      const content = String(p.content == null ? '' : p.content).trim();
+      if (!title) throw new Error('제목을 입력해 주세요.');
+      if (title.length > 120) throw new Error('제목은 120자까지 쓸 수 있습니다.');
+      if (content.length > 2000) throw new Error('내용은 2000자까지 쓸 수 있습니다.');
+      const payload = {
+        store_id: p.storeId,
+        template_type: p.templateType === 'extend' ? 'extend' : (p.templateType === 'custom' ? 'custom' : 'shorten'),
+        title,
+        content
+      };
+      if (p.id) payload.id = p.id;
+      const data = await one(client.from('ops_posts').insert(payload).select().single());
+      return mapOps(data);
+    },
+    /* 글 삭제 — 점주는 본인 지점·본인 글만, 본사는 전 지점(권한은 RLS가 판단). */
+    async deleteOpsPost(post) {
+      if (!post || !post.id) throw new Error('삭제할 글을 찾지 못했습니다.');
+      const data = await rows(client.from('ops_posts').delete().eq('id', post.id).select());
+      if (!data.length) throw new Error('글을 삭제하지 못했습니다. 우리 지점에 등록한 글만 삭제할 수 있습니다.');
+      return true;
     },
 
     /* ======================================================================

@@ -1498,3 +1498,31 @@ textarea { resize: vertical; }
   .sd-type-pick { grid-template-columns: 1fr; }
   .sd-del { padding: 6px 9px; }
 }
+
+/* ---------- Ops (매장 운영 단축 · 연장) ---------- */
+.op-list { display: grid; gap: 10px; }
+.op-card {
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 14px 16px;
+}
+.op-card:hover { border-color: var(--line-strong); }
+.op-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 8px; }
+.op-badge {
+  font-size: 10.5px; font-weight: 800; border-radius: 6px; padding: 4px 8px; white-space: nowrap;
+}
+.op-badge.is-shorten { background: var(--amber-bg); color: var(--amber); }
+.op-badge.is-extend { background: var(--blue-bg); color: var(--blue); }
+.op-badge.is-custom { background: var(--violet-bg); color: var(--violet); }
+.op-title { font-size: 15px; font-weight: 800; letter-spacing: -.02em; line-height: 1.45; word-break: break-all; }
+.op-body {
+  margin-top: 7px; font-size: 13.5px; line-height: 1.75; color: #26332C;
+  white-space: pre-wrap; word-break: break-word;
+}
+.op-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
+.op-meta { font-size: 11.5px; color: var(--faint); }
+
+@media (max-width: 560px) {
+  .op-card { padding: 12px 13px; }
+  .op-title { font-size: 14px; }
+  .op-body { font-size: 13px; }
+}

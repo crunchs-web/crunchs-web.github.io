@@ -57,6 +57,11 @@
     docTypeFilter: 'all',
     docStoreFilter: 'all',
     docsLoading: false,
+    /* Ops (매장 운영 단축·연장) */
+    ops: [],
+    opsTypeFilter: 'all',
+    opsStoreFilter: 'all',
+    opsLoading: false,
     /* 조리 레시피 카테고리 */
     recipeCat: '전체'
   };
@@ -384,6 +389,7 @@
     state.siIssues = await DB.listSalesIssues();
     state.siReads = await DB.listSalesIssueReads();
     await loadDocs();
+    await loadOps();
     state.posts = isHQ() ? await DB.listAllPosts() : await DB.listPosts(state.storeId);
     state.applications = isHQ() ? await DB.listApplications() : [];
     state.invites = isHQ() ? await DB.listInviteCodes() : [];
@@ -1397,6 +1403,197 @@
         closeModal();
         await loadDocs();
         toast('서류를 삭제했습니다.');
+      }, true);
+  }
+
+  /* ---------- Ops (매장 운영 단축 · 연장) ---------- */
+  /* 점주가 서식을 고르면 제목·내용이 그 서식으로 채워집니다.
+     「ㅇ」 부분만 실제 날짜·시간으로 바꿔 등록하는 방식입니다. */
+  const OPS_TEMPLATES = [
+    {
+      id: 'shorten',
+      label: '매장운영단축',
+      badge: '영업단축',
+      desc: '영업을 일찍 마감할 때',
+      title: 'ㅇ월ㅇ일 매장운영단축건',
+      body: 'ㅇ월ㅇ일 ㅇ시ㅇ분 부터 ㅇ시ㅇ분까지 영업중단\n사유: '
+    },
+    {
+      id: 'extend',
+      label: '매장운영연장',
+      badge: '영업연장',
+      desc: '영업시간을 늘릴 때',
+      title: 'ㅇ월ㅇ일 매장운영연장건',
+      body: 'ㅇ월ㅇ일 ㅇ시ㅇ분 부터 ㅇ시ㅇ분까지 영업연장\n사유: '
+    }
+  ];
+  const opsTemplate = (id) => OPS_TEMPLATES.find((t) => t.id === id) || OPS_TEMPLATES[0];
+
+  async function loadOps() {
+    state.opsLoading = true;
+    try {
+      state.ops = await DB.listOpsPosts();
+    } catch (err) {
+      state.ops = [];
+      toast(err.message || 'Ops 글을 불러오지 못했습니다.');
+    } finally {
+      state.opsLoading = false;
+    }
+    renderOps();
+  }
+
+  function renderOps() {
+    const host = $('#opsList');
+    if (!host) return;
+    const hq = isHQ();
+    const sub = $('#opsSub');
+    if (sub) sub.textContent = hq
+      ? '지점에서 올린 매장 운영 단축·연장 건을 지점별로 확인합니다.'
+      : '매장 운영 단축·연장 건을 서식으로 등록해 본사에 알립니다. 우리 지점 글만 보입니다.';
+
+    /* 서식 필터 */
+    $$('#opsTypeChips .filter').forEach((b) => b.classList.toggle('is-active', b.dataset.opsType === state.opsTypeFilter));
+
+    /* 본사: 지점 필터 */
+    const chips = $('#opsStoreChips');
+    if (chips) {
+      chips.hidden = !hq;
+      if (hq) {
+        const tabs = [{ id: 'all', name: '전체' }].concat(STORE_PROFILES.map((s) => ({ id: s.id, name: s.name })));
+        if (!tabs.some((t) => t.id === state.opsStoreFilter)) state.opsStoreFilter = 'all';
+        chips.innerHTML = tabs.map((t) => {
+          const count = t.id === 'all' ? state.ops.length : state.ops.filter((o) => o.storeId === t.id).length;
+          return '<button type="button" class="filter' + (t.id === state.opsStoreFilter ? ' is-active' : '') + '" data-ops-store="' + esc(t.id) + '" role="tab" aria-selected="' + (t.id === state.opsStoreFilter) + '">' +
+            esc(t.name) + (count ? ' <em class="si-chip-count">' + count + '</em>' : '') + '</button>';
+        }).join('');
+      }
+    }
+
+    const list = state.ops.filter((o) => {
+      if (state.opsTypeFilter !== 'all' && o.templateType !== state.opsTypeFilter) return false;
+      if (hq && state.opsStoreFilter !== 'all' && o.storeId !== state.opsStoreFilter) return false;
+      return true;
+    });
+
+    if (!list.length) {
+      host.innerHTML = '<div class="empty-card"><span class="empty-emoji" aria-hidden="true">🗓️</span>' +
+        '<p class="empty-title">' + (state.opsLoading ? '불러오는 중…' : '등록된 Ops 글이 없습니다.') + '</p>' +
+        '<p class="empty-text">' + (hq
+          ? '지점에서 매장 운영 단축·연장 건을 등록하면 지점별로 모입니다.'
+          : '「등록」을 눌러 서식을 고르고 우리 지점 운영 변동을 올려 주세요.') + '</p></div>';
+      return;
+    }
+
+    host.innerHTML = list.map((o) => {
+      const t = opsTemplate(o.templateType);
+      const canDelete = hq || (o.authorId && o.authorId === state.userId);
+      return '<article class="op-card">' +
+        '<div class="op-top">' +
+          '<span class="op-badge is-' + esc(t.id) + '">' + esc(t.badge) + '</span>' +
+          '<span class="mini-tag">' + esc(o.storeName || storeName(o.storeId)) + '</span>' +
+          '<span class="sd-date">' + fmtDate(o.createdAt) + '</span>' +
+        '</div>' +
+        '<p class="op-title">' + esc(o.title) + '</p>' +
+        '<p class="op-body">' + esc(o.content) + '</p>' +
+        '<div class="op-foot">' +
+          '<span class="op-meta">작성 ' + esc(o.authorName || (hq ? '본사' : '점주')) + ' · ' + fmtDateTime(o.createdAt) + '</span>' +
+          (canDelete ? '<button type="button" class="sd-del" data-ops-delete="' + esc(o.id) + '" aria-label="글 삭제">삭제</button>' : '') +
+        '</div>' +
+      '</article>';
+    }).join('');
+  }
+
+  function openOpsForm() {
+    const hq = isHQ();
+    const defaultStore = hq
+      ? (state.opsStoreFilter !== 'all' ? state.opsStoreFilter : STORE_PROFILES[0].id)
+      : state.storeId;
+    const storeField = hq
+      ? '<label class="field-label" for="opsStore">지점</label>' +
+        '<select id="opsStore">' + STORE_PROFILES.map((s) =>
+          '<option value="' + esc(s.id) + '"' + (s.id === defaultStore ? ' selected' : '') + '>' + esc(s.name) + '</option>'
+        ).join('') + '</select>'
+      : '<p class="hint-box">' + esc(storeName(state.storeId)) + ' 명의로 등록됩니다. 다른 지점 글은 볼 수 없습니다.</p>';
+
+    openModal('Ops 글 등록', '' +
+      '<div class="form-grid">' +
+        storeField +
+        '<label class="field-label" style="margin-top:10px">서식 선택</label>' +
+        '<div class="sd-type-pick" id="opsTypePick">' +
+          OPS_TEMPLATES.map((t, i) =>
+            '<label class="sd-type-opt">' +
+              '<input type="radio" name="opsTemplate" value="' + esc(t.id) + '"' + (i === 0 ? ' checked' : '') + '>' +
+              '<span class="sd-type-box"><strong>' + (i + 1) + '. ' + esc(t.label) + '</strong><small>' + esc(t.desc) + '</small></span>' +
+            '</label>'
+          ).join('') +
+        '</div>' +
+        '<label class="field-label" for="opsTitle" style="margin-top:12px">제목</label>' +
+        '<input class="text-input" id="opsTitle" maxlength="120" placeholder="예) 12월 6일 매장운영단축건">' +
+        '<label class="field-label" for="opsContent" style="margin-top:10px">내용</label>' +
+        '<textarea id="opsContent" rows="6" maxlength="2000" placeholder="예) 12월 6일 18시00분 부터 20시00분까지 영업중단"></textarea>' +
+        '<p class="field-hint">서식을 고르면 제목·내용이 자동으로 채워집니다. 「ㅇ」 부분을 실제 날짜·시간으로 바꿔 주세요.</p>' +
+        '<p class="form-error" id="opsError"></p>' +
+      '</div>' +
+      '<div class="form-actions"><button class="btn btn-ghost" data-close-modal type="button">취소</button>' +
+      '<button class="btn btn-primary" id="saveOps" type="button">등록</button></div>');
+
+    /* 서식 적용 — 서식을 바꾸면 제목·내용이 그 서식으로 바뀌고,
+       이미 적어 둔 「사유」 뒷부분은 살립니다. */
+    function applyTemplate(id) {
+      const t = opsTemplate(id);
+      const titleEl = $('#opsTitle');
+      const bodyEl = $('#opsContent');
+      const reasonMatch = String(bodyEl.value || '').match(/사유:\s*([\s\S]*)$/);
+      const prevReason = (reasonMatch && reasonMatch[1] ? reasonMatch[1] : '').trim();
+      titleEl.value = t.title;
+      bodyEl.value = t.body + prevReason;
+    }
+    applyTemplate('shorten');
+
+    $('#opsTypePick').addEventListener('change', (e) => {
+      const picked = e.target.closest('input[name="opsTemplate"]');
+      if (!picked) return;
+      applyTemplate(picked.value);
+      $('#opsError').textContent = '';
+    });
+
+    $('#saveOps').addEventListener('click', async () => {
+      const err = $('#opsError');
+      err.textContent = '';
+      const storeId = hq ? $('#opsStore').value : state.storeId;
+      const checked = $('#opsTypePick input[name="opsTemplate"]:checked');
+      const templateType = checked ? checked.value : 'shorten';
+      const title = $('#opsTitle').value.trim();
+      const content = $('#opsContent').value.trim();
+      if (!storeId) { err.textContent = '지점을 선택해 주세요.'; return; }
+      if (!title) { err.textContent = '제목을 입력해 주세요.'; return; }
+      if (!content) { err.textContent = '내용을 입력해 주세요.'; return; }
+
+      const btn = $('#saveOps');
+      btn.disabled = true;
+      btn.textContent = '등록 중…';
+      try {
+        await DB.createOpsPost({ storeId, templateType, title, content });
+        closeModal();
+        if (hq && state.opsStoreFilter !== 'all' && state.opsStoreFilter !== storeId) state.opsStoreFilter = storeId;
+        await loadOps();
+        toast(opsTemplate(templateType).badge + ' 글을 등록했습니다.');
+      } catch (e2) {
+        btn.disabled = false;
+        btn.textContent = '등록';
+        err.textContent = e2.message || '등록에 실패했습니다.';
+      }
+    });
+  }
+
+  function confirmDeleteOps(post) {
+    openConfirm('Ops 글 삭제',
+      '「' + esc(post.storeName || storeName(post.storeId)) + ' · ' + esc(opsTemplate(post.templateType).badge) + '」 ' + esc(post.title) + ' 글을 삭제합니다.<br>삭제한 글은 되돌릴 수 없습니다.',
+      '삭제', async () => {
+        await DB.deleteOpsPost(post);
+        closeModal();
+        await loadOps();
+        toast('Ops 글을 삭제했습니다.');
       }, true);
   }
 
@@ -2622,6 +2819,7 @@
     if (view === 'admin') renderAdmin();
     if (view === 'sales') loadSales();
     if (view === 'docs') loadDocs();
+    if (view === 'ops') loadOps();
     if (view === 'dashboard') { loadDashboardSales().then(renderDashboard); }
   }
 
@@ -2932,6 +3130,27 @@
         const doc = state.docs.find((d) => d.id === del.dataset.docDelete);
         if (doc) confirmDeleteDoc(doc);
       }
+    });
+
+    /* Ops (매장 운영 단축 · 연장) */
+    if ($('#opsAddBtn')) $('#opsAddBtn').addEventListener('click', openOpsForm);
+    if ($('#opsTypeChips')) $('#opsTypeChips').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-ops-type]');
+      if (!chip) return;
+      state.opsTypeFilter = chip.dataset.opsType;
+      renderOps();
+    });
+    if ($('#opsStoreChips')) $('#opsStoreChips').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-ops-store]');
+      if (!chip) return;
+      state.opsStoreFilter = chip.dataset.opsStore;
+      renderOps();
+    });
+    if ($('#opsList')) $('#opsList').addEventListener('click', (e) => {
+      const del = e.target.closest('[data-ops-delete]');
+      if (!del) return;
+      const post = state.ops.find((o) => o.id === del.dataset.opsDelete);
+      if (post) confirmDeleteOps(post);
     });
 
     /* 공지 */
