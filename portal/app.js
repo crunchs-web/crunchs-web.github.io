@@ -2413,8 +2413,8 @@
     return out;
   }
 
-  /* 타코 크런치 브랜드가 있는 지점 (포항이동점·부산광안점) */
-  const TACO_STORE_IDS = ['pohang_idong', 'busan_gwangan'];
+  /* 두 번째 가게(타코 크런치·크런치스낵바) 브랜드가 있는 지점 — 전 지점 운영 */
+  const TACO_STORE_IDS = ['yangsan', 'gimhae_bnb', 'busan_gwangan', 'pohang_idong'];
   const storeHasTaco = (id) => TACO_STORE_IDS.includes(String(id));
 
   function salesStats(rows) {
@@ -2497,7 +2497,7 @@
         : storeName(state.storeId) + ' 매출 조회 · 홀·포장 매출을 직접 입력할 수 있습니다.';
     }
 
-    /* 타코 크런치 컬럼 노출 여부 — 포항이동점·부산광안점(전체 지점 조회 포함) */
+    /* 타코 크런치 컬럼 노출 여부 — 두 번째 가게 운영 지점(전체 지점 조회 포함) */
     const showTaco = hq
       ? (state.salesStoreFilter === 'all' || storeHasTaco(state.salesStoreFilter))
       : storeHasTaco(state.storeId);
@@ -2723,7 +2723,7 @@
           '<legend>타코 크런치</legend>' +
           pair('saleTacoBaemin', '배민 매출', 'saleTacoBaeminOrders', '배민 주문', s.tacoBaemin, s.tacoBaeminOrders) +
           pair('saleTacoCoupang', '쿠팡이츠 매출', 'saleTacoCoupangOrders', '쿠팡이츠 주문', s.tacoCoupang, s.tacoCoupangOrders) +
-          '<p class="hint-box">타코 크런치는 포항이동점·부산광안점만 운영합니다.</p>' +
+          '<p class="hint-box">타코 크런치 칸에는 두 번째 가게(타코 크런치 · 크런치스낵바) 매출을 넣습니다.</p>' +
         '</fieldset>' +
         '<fieldset class="sale-brand-block sale-brand-block--hall">' +
           '<legend>홀·포장 (현장)</legend>' +
