@@ -51,6 +51,14 @@
     siReads: [],
     siStoreFilter: 'all',
     siPopupShown: false,
+    /* 거래명세서 · 미수금 */
+    statements: [],
+    stReads: [],
+    stStoreFilter: 'all',
+    stFilter: 'all',
+    stUrls: {},
+    stPopupShown: false,
+    stLoading: false,
     /* 점별서류등록 */
     docs: [],
     docUrls: {},
@@ -180,7 +188,7 @@
     ['#kpiYesterdaySales', '#kpiYesterdayFoot', '#kpiMonthDelivery', '#kpiMonthDeliveryFoot', '#kpiUnread', '#kpiPosts', '#dashDate']
       .forEach((sel) => { const el = $(sel); if (el) el.textContent = sel === '#dashDate' ? '' : '—'; });
     /* 이전 계정(본사)의 글·발주 목록이 새 계정 화면에 잠깐 남지 않도록 목록도 비웁니다 */
-    ['#postList', '#dashOrders', '#dashNotices', '#siList', '#docList', '#opsList'].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = ''; });
+    ['#postList', '#dashOrders', '#dashNotices', '#siList', '#docList', '#opsList', '#stList', '#stSummary'].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = ''; });
     state.docs = [];
     state.docUrls = {};
     state.docStoreFilter = 'all';
@@ -188,6 +196,12 @@
     state.ops = [];
     state.opsStoreFilter = 'all';
     state.opsTypeFilter = 'all';
+    state.statements = [];
+    state.stReads = [];
+    state.stUrls = {};
+    state.stPopupShown = false;
+    state.stStoreFilter = 'all';
+    state.stFilter = 'all';
     $('#appView').hidden = false;
     $('#loginView').hidden = true;
     const label = session.role === 'hq'
@@ -247,6 +261,12 @@
     state.siIssues = [];
     state.siReads = [];
     state.siPopupShown = false;
+    state.statements = [];
+    state.stReads = [];
+    state.stUrls = {};
+    state.stPopupShown = false;
+    state.stStoreFilter = 'all';
+    state.stFilter = 'all';
     $('#appView').hidden = true;
     $('#loginView').hidden = false;
     const pw = $('#loginPassword');
@@ -400,6 +420,7 @@
     if (isHQ()) {
       try { state.members = await DB.listMembers(); } catch (err) { state.members = []; }
     }
+    await loadStatements();
     state.checklist = await DB.getChecklist(isHQ() ? 'hq' : state.storeId);
     await loadDashboardSales();
 
@@ -438,6 +459,7 @@
     set('#badgeNotices', unread);
     set('#badgeBoard', waiting);
     set('#badgeSi', siUnread);
+    set('#badgeStatements', isHQ() ? stUnpaid(state.statements).length : stUnreadMine().length);
     $('#bellDot').hidden = unread === 0;
   }
 
@@ -503,6 +525,19 @@
     $('#kpiPostsFoot').textContent = isHQ()
       ? '답변 대기 ' + waiting + '건'
       : '내가 쓴 글 · 답변 대기 ' + waiting + '건';
+
+    /* 미수잔액 — 미입금 명세서 금액의 합계.
+       본사가 「입금완료 처리」를 누르면 그 금액이 빠져 0원이 됩니다. */
+    const unpaidRows = isHQ()
+      ? stUnpaid(state.statements)
+      : stUnpaid(state.statements.filter((s) => s.storeId === state.storeId));
+    const unpaidSum = stUnpaidSum(unpaidRows);
+    if ($('#kpiUnpaid')) $('#kpiUnpaid').textContent = won(unpaidSum);
+    if ($('#kpiUnpaidFoot')) {
+      $('#kpiUnpaidFoot').textContent = unpaidSum
+        ? '미입금 ' + unpaidRows.length + '건 · 입금완료 처리하면 0원'
+        : '미수금 없음';
+    }
 
     /* 최근 발주 */
     const recent = state.orders.slice(0, 3);
@@ -1136,6 +1171,404 @@
     state.siReads = await DB.listSalesIssueReads();
     renderSi();
     renderBadges();
+  }
+
+  /* ---------- 거래명세서 · 미수금 ---------- */
+  /* 점주: 내가 아직 확인(읽음)하지 않은 명세서 / 본사: 점주가 아직 안 읽은 명세서 */
+  function stReadMine(id) {
+    return state.stReads.some((r) => r.statementId === id && r.userId === state.userId);
+  }
+  function stUnreadMine() {
+    if (isHQ()) return [];
+    return state.statements.filter((s) => s.storeId === state.storeId && !stReadMine(s.id));
+  }
+  function stOwnerReads(st) {
+    const ownerIds = (state.members || [])
+      .filter((m) => m.role === 'owner' && m.storeId === st.storeId)
+      .map((m) => m.id);
+    return state.stReads.filter((r) => r.statementId === st.id && (
+      ownerIds.length ? ownerIds.indexOf(r.userId) >= 0
+                      : (r.storeId === st.storeId && r.userId !== state.userId)
+    ));
+  }
+  function stHasOwner(storeId) {
+    return (state.members || []).some((m) => m.role === 'owner' && m.storeId === storeId);
+  }
+  function stOwnerRead(st) {
+    const found = stOwnerReads(st);
+    if (!found.length) return null;
+    const latest = found.slice().sort((a, b) => new Date(b.readAt) - new Date(a.readAt))[0];
+    const owner = (state.members || []).find((m) => m.id === latest.userId);
+    return { readAt: latest.readAt, name: (owner && owner.ownerName) || '점주' };
+  }
+  const stUnpaid = (list) => (list || []).filter((s) => !s.isPaid);
+  const stUnpaidSum = (list) => stUnpaid(list).reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+  const stIsImage = (f) => /^image\//.test(String((f && f.type) || ''));
+
+  async function loadStatements() {
+    state.stLoading = true;
+    try {
+      state.statements = await DB.listStatements();
+      state.stReads = await DB.listStatementReads();
+      const paths = [];
+      state.statements.forEach((s) => (s.files || []).forEach((f) => {
+        const p = f && f.path;
+        if (p && paths.indexOf(p) < 0) paths.push(p);
+      }));
+      state.stUrls = paths.length ? await DB.statementFileUrls(paths) : {};
+    } catch (err) {
+      state.statements = [];
+      state.stReads = [];
+      state.stUrls = {};
+      toast(err.message || '거래명세서를 불러오지 못했습니다.');
+    } finally {
+      state.stLoading = false;
+    }
+    renderStatements();
+  }
+
+  /* 첨부 파일 버튼 — 사진은 라이트박스, PDF는 새 탭(다운로드 가능) */
+  function stFileChips(st) {
+    return (st.files || []).filter((f) => f && f.path).map((f) => {
+      const url = state.stUrls[f.path] || '';
+      const isImg = stIsImage(f);
+      const name = String(f.name || (isImg ? '사진' : 'PDF'));
+      return '<button type="button" class="st-file' + (isImg ? ' is-img' : '') + '"' +
+        (url ? ' data-st-file="' + esc(url) + '" data-st-image="' + (isImg ? '1' : '0') + '"' : ' disabled') +
+        '><span class="st-file-tag">' + (isImg ? '사진' : 'PDF') + '</span>' +
+        '<span class="st-file-name">' + esc(name) + '</span></button>';
+    }).join('');
+  }
+
+  function stCard(s, hq) {
+    const ownRead = hq ? stOwnerRead(s) : null;
+    const noOwner = hq && !stHasOwner(s.storeId);
+    const unread = hq ? (!noOwner && !ownRead) : !stReadMine(s.id);
+    const imgs = (s.files || []).filter((f) => f && f.path && stIsImage(f));
+    const thumbUrl = imgs.length ? (state.stUrls[imgs[0].path] || '') : '';
+    const thumb = thumbUrl
+      ? '<button type="button" class="st-thumb" data-st-photo="' + esc(s.id) + '" aria-label="명세서 사진 크게 보기">' +
+          '<img src="' + esc(thumbUrl) + '" alt="거래명세서" loading="lazy" decoding="async"></button>'
+      : '<span class="st-thumb st-thumb--empty" aria-hidden="true">🧾</span>';
+    const payBadge = s.isPaid
+      ? '<span class="st-status is-paid">입금완료</span>'
+      : '<span class="st-status is-unpaid">미입금</span>';
+    const readBadge = hq
+      ? (noOwner
+          ? '<span class="st-read">점주 계정 없음</span>'
+          : (ownRead
+              ? '<span class="st-read is-read">점주 확인 ' + esc(ownRead.name) + ' · ' + fmtDateTime(ownRead.readAt) + '</span>'
+              : '<span class="st-read is-unread">점주 미확인</span>'))
+      : '';
+    const actions = hq
+      ? '<div class="st-actions">' +
+          (s.isPaid
+            ? '<button type="button" class="btn btn-ghost st-pay-cancel" data-st-unpay="' + esc(s.id) + '">입금취소</button>'
+            : '<button type="button" class="btn btn-primary st-pay" data-st-pay="' + esc(s.id) + '">입금완료 처리</button>') +
+          '<button type="button" class="st-del" data-st-delete="' + esc(s.id) + '">삭제</button>' +
+        '</div>'
+      : '';
+    return '<article class="st-card' + (s.isPaid ? ' is-paid' : ' is-unpaid') + (unread ? ' is-unread' : '') + '">' +
+      thumb +
+      '<div class="st-main">' +
+        '<div class="st-top">' + payBadge +
+          (hq ? '<span class="mini-tag">' + esc(storeName(s.storeId)) + '</span>' : '') +
+          '<span class="st-date">발행 ' + esc(String(s.date || '').replace(/-/g, '.')) + '</span>' + readBadge +
+        '</div>' +
+        '<p class="st-title">' + esc(s.title) + '</p>' +
+        (s.memo ? '<p class="st-memo">' + esc(s.memo) + '</p>' : '') +
+        '<p class="st-meta">' + (s.isPaid && s.paidAt ? '입금완료 ' + fmtDateTime(s.paidAt) : '입금 전 · 미수잔액에 포함') + '</p>' +
+        '<div class="st-files">' + stFileChips(s) + '</div>' +
+      '</div>' +
+      '<div class="st-side"><p class="st-amount">' + won(s.amount) + '</p>' + actions + '</div>' +
+    '</article>';
+  }
+
+  function renderStatements() {
+    const host = $('#stList');
+    if (!host) return;
+    const hq = isHQ();
+    const sub = $('#stSub');
+    if (sub) sub.textContent = hq
+      ? '지점별 거래명세서를 등록하고, 입금이 확인된 건은 「입금완료 처리」를 누르세요. 미입금 합계가 그 지점 미수잔액입니다.'
+      : '본사가 발행한 거래명세서입니다. 입금이 확인되면 본사가 입금완료 처리해 미수잔액이 0원이 됩니다.';
+    const addBtn = $('#stAddBtn');
+    if (addBtn) addBtn.hidden = !hq;
+
+    /* 본사: 지점 필터 (버튼에 미입금 건수 표시) */
+    const chips = $('#stStoreChips');
+    if (chips) {
+      chips.hidden = !hq;
+      if (hq) {
+        const tabs = [{ id: 'all', name: '전체' }].concat(STORE_PROFILES.map((s) => ({ id: s.id, name: s.name })));
+        if (!tabs.some((t) => t.id === state.stStoreFilter)) state.stStoreFilter = 'all';
+        chips.innerHTML = tabs.map((t) => {
+          const rows = t.id === 'all' ? state.statements : state.statements.filter((s) => s.storeId === t.id);
+          const count = stUnpaid(rows).length;
+          return '<button type="button" class="filter' + (t.id === state.stStoreFilter ? ' is-active' : '') + '" data-st-store="' + esc(t.id) + '" role="tab" aria-selected="' + (t.id === state.stStoreFilter) + '">' +
+            esc(t.name) + (count ? ' <em class="si-chip-count">' + count + '</em>' : '') + '</button>';
+        }).join('');
+      }
+    }
+    $$('#stFilterChips .filter').forEach((b) => b.classList.toggle('is-active', b.dataset.stFilter === state.stFilter));
+
+    /* 미수잔액 요약 — 점주: 본인 지점 미입금 합계 / 본사: 전체 + 지점별 */
+    const summary = $('#stSummary');
+    if (summary) {
+      if (hq) {
+        const total = stUnpaidSum(state.statements);
+        summary.innerHTML = '<div class="st-summary-card">' +
+          '<div class="st-summary-main">' +
+            '<span class="st-summary-label">전체 미수잔액</span>' +
+            '<strong class="st-summary-value' + (total ? ' is-unpaid' : '') + '" id="stTotalUnpaid">' + won(total) + '</strong>' +
+            '<small class="st-summary-note">미입금 ' + stUnpaid(state.statements).length + '건 · 입금완료 ' + state.statements.filter((s) => s.isPaid).length + '건</small>' +
+          '</div>' +
+          '<div class="st-store-sums">' + STORE_PROFILES.map((sp) => {
+            const sum = stUnpaidSum(state.statements.filter((s) => s.storeId === sp.id));
+            return '<div class="st-store-sum' + (sum ? ' is-unpaid' : '') + '"><span>' + esc(sp.name) + '</span><strong>' + won(sum) + '</strong></div>';
+          }).join('') + '</div>' +
+        '</div>';
+      } else {
+        const mine = state.statements.filter((s) => s.storeId === state.storeId);
+        const total = stUnpaidSum(mine);
+        summary.innerHTML = '<div class="st-summary-card st-summary-card--owner' + (total ? ' is-unpaid' : '') + '">' +
+          '<div class="st-summary-main">' +
+            '<span class="st-summary-label">' + esc(storeName(state.storeId)) + ' 미수잔액</span>' +
+            '<strong class="st-summary-value' + (total ? ' is-unpaid' : '') + '" id="stOwnerUnpaid">' + won(total) + '</strong>' +
+            '<small class="st-summary-note">' + (total
+              ? '미입금 ' + stUnpaid(mine).length + '건 · 입금이 확인되면 본사가 입금완료 처리하고 0원이 됩니다.'
+              : '미수금 없음 — 모든 명세서가 입금완료 상태입니다.') + '</small>' +
+          '</div>' +
+        '</div>';
+      }
+    }
+
+    const list = state.statements.filter((s) => {
+      if (!hq && s.storeId !== state.storeId) return false;
+      if (hq && state.stStoreFilter !== 'all' && s.storeId !== state.stStoreFilter) return false;
+      if (state.stFilter === 'unpaid' && s.isPaid) return false;
+      if (state.stFilter === 'paid' && !s.isPaid) return false;
+      return true;
+    });
+
+    if (!list.length) {
+      host.innerHTML = '<div class="empty-card"><span class="empty-emoji" aria-hidden="true">🧾</span>' +
+        '<p class="empty-title">' + (state.stLoading ? '불러오는 중…' : (hq ? '등록된 거래명세서가 없습니다.' : '발행된 거래명세서가 없습니다.')) + '</p>' +
+        '<p class="empty-text">' + (hq
+          ? '「명세서 등록」으로 지점에 거래명세서를 발행해 주세요.'
+          : '본사가 명세서를 발행하면 로그인할 때 팝업으로 알려 드립니다.') + '</p></div>';
+      return;
+    }
+    host.innerHTML = list.map((s) => stCard(s, hq)).join('');
+  }
+
+  /* 본사 — 명세서 등록 모달 (지점·발행일·품목·금액·메모·파일 첨부) */
+  function openStForm() {
+    const todayISO = (() => {
+      const d = new Date();
+      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+    })();
+    const defaultStore = state.stStoreFilter !== 'all' ? state.stStoreFilter : STORE_PROFILES[0].id;
+    openModal('거래명세서 등록', '' +
+      '<div class="form-grid">' +
+        '<label class="field-label" for="stStore">지점</label>' +
+        '<select id="stStore">' + STORE_PROFILES.map((s) =>
+          '<option value="' + esc(s.id) + '"' + (s.id === defaultStore ? ' selected' : '') + '>' + esc(s.name) + '</option>'
+        ).join('') + '</select>' +
+        '<label class="field-label" for="stDate" style="margin-top:10px">발행일</label>' +
+        '<input class="text-input" type="date" id="stDate" value="' + esc(todayISO) + '">' +
+        '<label class="field-label" for="stTitle" style="margin-top:10px">품목 · 제목</label>' +
+        '<input class="text-input" id="stTitle" maxlength="200" placeholder="예) 버거용 화이트소스 4개 (택배비 반반 공제)">' +
+        '<label class="field-label" for="stAmount" style="margin-top:10px">금액 (원)</label>' +
+        '<input class="text-input" id="stAmount" inputmode="numeric" placeholder="예) 44900">' +
+        '<label class="field-label" for="stMemo" style="margin-top:10px">메모 (선택)</label>' +
+        '<input class="text-input" id="stMemo" maxlength="500" placeholder="예) 입금 계좌: 대구은행 504-10-6042-646">' +
+        '<label class="field-label" style="margin-top:12px">첨부 파일</label>' +
+        '<div class="sd-picker">' +
+          '<input type="file" id="stFiles" accept=".pdf,image/png,image/jpeg,image/webp" multiple hidden>' +
+          '<button type="button" class="btn btn-ghost sd-pick-btn" id="stPickBtn">' +
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 15v4h16v-4"/></svg>' +
+            'PDF · 사진 첨부' +
+          '</button>' +
+          '<small id="stPickHint">PDF·PNG·JPG 여러 개 선택할 수 있습니다.</small>' +
+        '</div>' +
+        '<div class="st-picked" id="stPicked"></div>' +
+        '<p class="hint-box">등록하면 그 지점 점주가 포털에 들어올 때 <b>팝업으로 바로 확인</b>합니다. 입금이 확인되면 목록의 「입금완료 처리」를 누르세요.</p>' +
+        '<p class="form-error" id="stError"></p>' +
+      '</div>' +
+      '<div class="form-actions"><button class="btn btn-ghost" data-close-modal type="button">취소</button>' +
+      '<button class="btn btn-primary" id="saveSt" type="button">등록</button></div>');
+
+    const pending = [];
+    function renderPicked() {
+      const host = $('#stPicked');
+      if (!host) return;
+      host.innerHTML = pending.map((f, i) =>
+        '<div class="st-picked-item"><span class="st-file-tag">' + (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name) ? 'PDF' : '사진') + '</span>' +
+          '<span class="st-file-name">' + esc(f.name) + '</span>' +
+          '<span class="st-picked-size">' + Math.max(1, Math.round(f.size / 1024)) + 'KB</span>' +
+          '<button type="button" class="sd-preview-remove" data-st-unpick="' + i + '" aria-label="파일 빼기">✕</button></div>'
+      ).join('');
+      const hint = $('#stPickHint');
+      if (hint) hint.textContent = pending.length
+        ? '첨부 ' + pending.length + '개 선택됨'
+        : 'PDF·PNG·JPG 여러 개 선택할 수 있습니다.';
+    }
+    $('#stPickBtn').addEventListener('click', () => $('#stFiles').click());
+    $('#stFiles').addEventListener('change', (e) => {
+      Array.from(e.target.files || []).forEach((f) => {
+        if (!/^(application\/pdf|image\/)/.test(f.type) && !/\.pdf$/i.test(f.name)) {
+          $('#stError').textContent = 'PDF·PNG·JPG 파일만 올릴 수 있습니다.';
+          return;
+        }
+        if (f.size > 10 * 1024 * 1024) {
+          $('#stError').textContent = '파일 한 개는 10MB까지 올릴 수 있습니다.';
+          return;
+        }
+        pending.push(f);
+      });
+      e.target.value = '';
+      renderPicked();
+    });
+    $('#stPicked').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-st-unpick]');
+      if (!btn) return;
+      pending.splice(Number(btn.dataset.stUnpick), 1);
+      renderPicked();
+    });
+    $('#stAmount').addEventListener('input', (e) => {
+      const digits = e.target.value.replace(/[^0-9]/g, '');
+      e.target.value = digits ? Number(digits).toLocaleString('ko-KR') : '';
+    });
+
+    $('#saveSt').addEventListener('click', async () => {
+      const err = $('#stError');
+      err.textContent = '';
+      const storeId = $('#stStore').value;
+      const date = $('#stDate').value || todayISO;
+      const title = $('#stTitle').value.trim();
+      const amount = Number(($('#stAmount').value || '').replace(/[^0-9]/g, '')) || 0;
+      const memo = $('#stMemo').value.trim();
+      if (!storeId) { err.textContent = '지점을 선택해 주세요.'; return; }
+      if (!title) { err.textContent = '품목(제목)을 입력해 주세요.'; return; }
+      if (!(amount > 0)) { err.textContent = '금액을 1원 이상 입력해 주세요.'; return; }
+
+      const btn = $('#saveSt');
+      btn.disabled = true;
+      const stId = newDocId();
+      const uploaded = [];
+      try {
+        for (let i = 0; i < pending.length; i += 1) {
+          btn.textContent = '파일 올리는 중… (' + (i + 1) + '/' + pending.length + ')';
+          let file = pending[i];
+          /* 사진은 1.5MB를 넘을 때만 줄입니다(명세서 글씨가 읽히도록 최대 1600px·품질 0.9). PDF는 그대로. */
+          if (/^image\//.test(file.type) && file.size > 1500000) {
+            const blob = await shrinkImage(file, 1600, 0.9);
+            file = new File([blob], String(file.name).replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+          }
+          uploaded.push(await DB.uploadStatementFile(storeId, stId, file, i));
+        }
+        btn.textContent = '등록 중…';
+        await DB.createStatement({ id: stId, storeId, date, title, amount, memo, files: uploaded });
+        closeModal();
+        if (state.stStoreFilter !== 'all' && state.stStoreFilter !== storeId) state.stStoreFilter = storeId;
+        await reloadAll();
+        toast(storeName(storeId) + ' 거래명세서 ' + won(amount) + '을 등록했습니다.');
+      } catch (e2) {
+        btn.disabled = false;
+        btn.textContent = '등록';
+        err.textContent = e2.message || '등록에 실패했습니다.';
+        if (uploaded.length) {
+          try { await DB.deleteStatementFiles(uploaded.map((u) => u.path)); } catch (e3) { /* 남은 파일은 본사가 정리 */ }
+        }
+      }
+    });
+  }
+
+  /* 본사 — 입금완료 / 입금취소 */
+  function toggleStatementPaid(st, paid) {
+    const label = paid ? '입금완료 처리' : '입금취소';
+    openConfirm(label,
+      '「' + esc(st.title) + '」 ' + won(st.amount) + '을 <b>' + (paid ? '입금완료' : '미입금') + '</b>로 바꿉니다.<br>' +
+      (paid
+        ? '점주 화면의 미수잔액에서 ' + won(st.amount) + '이 빠집니다.'
+        : '점주 화면 미수잔액에 ' + won(st.amount) + '이 다시 잡힙니다.'),
+      label, async () => {
+        await DB.setStatementPaid(st.id, paid);
+        closeModal();
+        await reloadAll();
+        toast(paid ? '입금완료로 처리했습니다. 미수잔액이 차감됐습니다.' : '입금취소 — 미수잔액에 다시 잡았습니다.');
+      }, !paid);
+  }
+
+  function confirmDeleteStatement(st) {
+    openConfirm('거래명세서 삭제',
+      '「' + esc(st.title) + '」 ' + won(st.amount) + ' 명세서를 삭제합니다.<br>첨부 파일도 함께 지워지고 되돌릴 수 없습니다.',
+      '삭제', async () => {
+        await DB.deleteStatement(st);
+        closeModal();
+        await reloadAll();
+        toast('거래명세서를 삭제했습니다.');
+      }, true);
+  }
+
+  /* 점주 로그인 직후 팝업 — 본사가 등록한 명세서를 바로 확인시킵니다. */
+  async function maybeShowStatementPopup() {
+    if (isHQ() || state.stPopupShown) return false;
+    const unread = stUnreadMine();
+    if (!unread.length) return false;
+    state.stPopupShown = true;
+    const total = stUnpaidSum(unread);
+    openModal('거래명세서 확인', '' +
+      '<p class="si-popup-lead">본사에서 <b>우리 지점 거래명세서 ' + unread.length + '건</b>을 발행했습니다.' +
+        (total ? ' 미입금 합계 <b>' + won(total) + '</b>입니다.' : ' 모두 입금완료 처리되었습니다.') + '</p>' +
+      '<div class="st-popup-list">' + unread.map((s) =>
+        '<article class="st-popup-item">' +
+          '<div class="st-top"><span class="st-status ' + (s.isPaid ? 'is-paid' : 'is-unpaid') + '">' + (s.isPaid ? '입금완료' : '미입금') + '</span>' +
+            '<span class="st-date">발행 ' + esc(String(s.date || '').replace(/-/g, '.')) + '</span></div>' +
+          '<p class="st-title">' + esc(s.title) + '</p>' +
+          (s.memo ? '<p class="st-memo">' + esc(s.memo) + '</p>' : '') +
+          '<p class="st-amount st-amount--popup">' + won(s.amount) + '</p>' +
+          '<div class="st-files">' + stFileChips(s) + '</div>' +
+        '</article>'
+      ).join('') + '</div>' +
+      '<div class="form-actions">' +
+        '<button class="btn btn-ghost" id="stPopupAll" type="button">전체 보기</button>' +
+        '<button class="btn btn-primary" id="stPopupConfirm" type="button">확인했어요</button>' +
+      '</div>');
+
+    const readAll = async () => {
+      for (const s of unread) {
+        if (!stReadMine(s.id)) state.stReads = await DB.markStatementRead(s);
+      }
+      renderStatements();
+      renderBadges();
+    };
+    /* 명세서 팝업을 닫은 뒤 남은 SI 팝업이 있으면 이어서 보여 줍니다. */
+    const thenSi = () => setTimeout(() => { maybeShowSiPopup().catch(() => {}); }, 260);
+
+    $('#stPopupConfirm').addEventListener('click', async () => {
+      const btn = $('#stPopupConfirm');
+      btn.disabled = true;
+      btn.textContent = '처리 중…';
+      try {
+        await readAll();
+        closeModal();
+        toast('거래명세서 ' + unread.length + '건을 확인했습니다.');
+        thenSi();
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = '확인했어요';
+        toast(err.message || '확인 처리에 실패했습니다.');
+      }
+    });
+    $('#stPopupAll').addEventListener('click', async () => {
+      try { await readAll(); } catch (err) { /* 이동은 그대로 */ }
+      closeModal();
+      navigate('statements');
+      thenSi();
+    });
+    return true;
   }
 
   /* ---------- 점별서류등록 (보건증 · 크루파일) ---------- */
@@ -2819,6 +3252,7 @@
     if (view === 'manual') { renderManualList(); renderChecklist(); }
     if (view === 'recipe') renderRecipes();
     if (view === 'si') renderSi();
+    if (view === 'statements') renderStatements();
     if (view === 'admin') renderAdmin();
     if (view === 'sales') loadSales();
     if (view === 'docs') loadDocs();
@@ -2873,8 +3307,11 @@
         await reloadAll();
         navigate('dashboard');
         toast(profile.role === 'hq' ? '본사 관리자로 로그인했습니다.' : (profile.storeName || storeName(profile.storeId)) + ' 점주로 로그인했습니다.');
-        /* 로그인 직후: 우리 지점 안 읽은 sales issue(SI)가 있으면 팝업으로 알립니다. */
-        try { await maybeShowSiPopup(); } catch (err) { /* 팝업 실패해도 로그인은 유지 */ }
+        /* 로그인 직후: 새 거래명세서 → 안 읽은 sales issue(SI) 순서로 팝업합니다. */
+        try {
+          const stShown = await maybeShowStatementPopup();
+          if (!stShown) await maybeShowSiPopup();
+        } catch (err) { /* 팝업 실패해도 로그인은 유지 */ }
       } catch (err) {
         errorBox.textContent = err.message || '로그인에 실패했습니다.';
         $('#loginPassword').value = '';
@@ -3103,6 +3540,61 @@
     document.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-open-si]');
       if (btn) openSiDetail(btn.dataset.openSi);
+    });
+
+    /* 거래명세서 · 미수금 */
+    if ($('#stAddBtn')) $('#stAddBtn').addEventListener('click', openStForm);
+    if ($('#stFilterChips')) $('#stFilterChips').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-st-filter]');
+      if (!chip) return;
+      state.stFilter = chip.dataset.stFilter;
+      renderStatements();
+    });
+    if ($('#stStoreChips')) $('#stStoreChips').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-st-store]');
+      if (!chip) return;
+      state.stStoreFilter = chip.dataset.stStore;
+      renderStatements();
+    });
+    if ($('#stList')) $('#stList').addEventListener('click', (e) => {
+      const pay = e.target.closest('[data-st-pay]');
+      if (pay) {
+        const st = state.statements.find((s) => s.id === pay.dataset.stPay);
+        if (st) toggleStatementPaid(st, true);
+        return;
+      }
+      const unpay = e.target.closest('[data-st-unpay]');
+      if (unpay) {
+        const st = state.statements.find((s) => s.id === unpay.dataset.stUnpay);
+        if (st) toggleStatementPaid(st, false);
+        return;
+      }
+      const del = e.target.closest('[data-st-delete]');
+      if (del) {
+        const st = state.statements.find((s) => s.id === del.dataset.stDelete);
+        if (st) confirmDeleteStatement(st);
+      }
+    });
+    /* 명세서 첨부 — 사진은 라이트박스, PDF는 새 탭 */
+    document.addEventListener('click', (e) => {
+      const file = e.target.closest('[data-st-file]');
+      if (file) {
+        const url = file.dataset.stFile;
+        if (!url) return;
+        if (file.dataset.stImage === '1') openLightbox([url], 0, '거래명세서 첨부');
+        else window.open(url, '_blank', 'noopener');
+        return;
+      }
+      const photo = e.target.closest('[data-st-photo]');
+      if (photo) {
+        const st = state.statements.find((s) => s.id === photo.dataset.stPhoto);
+        if (!st) return;
+        const urls = (st.files || [])
+          .filter((f) => f && f.path && stIsImage(f))
+          .map((f) => state.stUrls[f.path])
+          .filter(Boolean);
+        if (urls.length) openLightbox(urls, 0, storeName(st.storeId) + ' · ' + String(st.date || '').replace(/-/g, '.'));
+      }
     });
 
     /* 점별서류등록 */

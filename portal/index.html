@@ -15,7 +15,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
 <link rel="preload" href="assets/fonts/crunchs-sans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=20261208a">
+<link rel="stylesheet" href="styles.css?v=20261209a">
 </head>
 <body>
 
@@ -182,6 +182,7 @@
         <button class="side-link" data-nav="ops"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v3H4z"/><path d="M4 12.5h16"/><path d="M4 17h10"/><circle cx="18" cy="17" r="2.2"/><path d="M18 15.6V17l1 .7"/></svg><span>Ops</span></button>
         <p class="side-label">본사 소통</p>
         <button class="side-link" data-nav="notices"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H8l-4 3z"/><path d="M8 9h8M8 12.5h5"/></svg><span>공지사항</span><em class="side-badge" id="badgeNotices" hidden></em></button>
+        <button class="side-link" data-nav="statements"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18H6z"/><path d="M9 8h6M9 11.5h6M9 15h3"/><circle cx="16.5" cy="16.5" r="2"/><path d="M16.5 15.4v1.1l.8.5"/></svg><span>거래명세서</span><em class="side-badge" id="badgeStatements" hidden></em></button>
         <button class="side-link" data-nav="si"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v12H8l-3 3z"/><path d="M8.5 8.5h7M8.5 12h4"/><circle cx="16" cy="17" r="3.2"/><path d="M16 15.4v1.8l1.2.8"/></svg><span>sales issue (SI)</span><em class="side-badge" id="badgeSi" hidden></em></button>
         <button class="side-link" data-nav="manual"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 0-3 3z"/><path d="M17 7h2v16"/></svg><span>매뉴얼</span></button>
         <button class="side-link" data-nav="recipe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18"/><path d="M6 8h9l-1.5 3L15 14H6z"/></svg><span>레시피</span></button>
@@ -202,7 +203,7 @@
           <p class="side-card-title">가맹점주용 실무가이드</p>
           <a href="https://saltcoke.tistory.com" target="_blank" rel="noopener noreferrer">세무 · 노무 · 임대차 실무 <span aria-hidden="true">↗</span></a>
         </div>
-        <p class="side-version">CRB점주용 · v1.14</p>
+        <p class="side-version">CRB점주용 · v1.15</p>
         <button class="side-logout pw-link" id="pwChangeBtn">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8.5 10V7.5a3.5 3.5 0 0 1 7 0V10"/></svg>
           비밀번호 변경
@@ -250,6 +251,15 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
             </a>
           </div>
+        </article>
+
+        <article class="unpaid-banner" id="unpaidBanner" data-nav="statements" role="button" tabindex="0" aria-label="미수잔액 — 거래명세서로 이동">
+          <div class="unpaid-banner-main">
+            <span class="unpaid-banner-label">미수잔액 <small>(미입금 거래명세서 합계)</small></span>
+            <strong id="kpiUnpaid">0원</strong>
+            <span class="unpaid-banner-foot" id="kpiUnpaidFoot">미수금 없음</span>
+          </div>
+          <span class="unpaid-banner-go">거래명세서 <span aria-hidden="true">→</span></span>
         </article>
 
         <div class="kpi-grid">
@@ -601,6 +611,31 @@
           <button class="filter" data-cat="위생점검">위생점검</button>
         </div>
         <div id="noticeList" class="notice-list"></div>
+      </section>
+
+      <!-- ---------- 거래명세서 · 미수금 ---------- -->
+      <section class="view" data-view="statements">
+        <div class="view-head">
+          <div>
+            <p class="crumb">본사 소통 · 거래명세서</p>
+            <h1>거래명세서</h1>
+            <p class="view-sub" id="stSub">본사가 발행한 거래명세서입니다.</p>
+          </div>
+          <button class="btn btn-primary" id="stAddBtn" type="button" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+            명세서 등록
+          </button>
+        </div>
+
+        <div class="filter-row" id="stStoreChips" hidden></div>
+        <div class="filter-row" id="stFilterChips">
+          <button class="filter is-active" type="button" data-st-filter="all">전체</button>
+          <button class="filter" type="button" data-st-filter="unpaid">미입금</button>
+          <button class="filter" type="button" data-st-filter="paid">입금완료</button>
+        </div>
+
+        <div id="stSummary" class="st-summary"></div>
+        <div id="stList" class="st-list"></div>
       </section>
 
       <!-- ---------- sales issue (SI) ---------- -->
@@ -1002,9 +1037,9 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="data.js?v=20261208a"></script>
+<script src="data.js?v=20261209a"></script>
 <script src="order-guide-data.js?v=20261123e"></script>
-<script src="app.js?v=20261208a"></script>
+<script src="app.js?v=20261209a"></script>
 <script src="order-guide.js?v=20261123e"></script>
 </body>
 </html>

@@ -786,6 +786,16 @@ const SupabaseAdapter = (() => {
     uploadedBy: r.uploaded_by || null, uploaderName: r.uploader_name || '',
     createdAt: r.created_at, updatedAt: r.updated_at || null
   });
+  /* 거래명세서 — 지점별 발행 명세서 · 미수금 */
+  const STATEMENT_BUCKET = 'statements';
+  const mapStatement = (r) => ({
+    id: r.id, storeId: r.store_id, storeName: r.store_name || '',
+    date: String(r.statement_date || '').slice(0, 10),
+    title: r.title || '', amount: Number(r.amount) || 0, memo: r.memo || '',
+    files: Array.isArray(r.files) ? r.files.filter(Boolean) : [],
+    isPaid: !!r.is_paid, paidAt: r.paid_at || null,
+    createdBy: r.created_by || null, createdAt: r.created_at, updatedAt: r.updated_at || null
+  });
   /* Ops — 매장 운영 단축·연장 글 */
   const mapOps = (r) => ({
     id: r.id, storeId: r.store_id, storeName: r.store_name || '',
@@ -1818,6 +1828,119 @@ const SupabaseAdapter = (() => {
       const data = await rows(client.from('ops_posts').delete().eq('id', post.id).select());
       if (!data.length) throw new Error('글을 삭제하지 못했습니다. 우리 지점에 등록한 글만 삭제할 수 있습니다.');
       return true;
+    },
+
+    /* ======================================================================
+       거래명세서 · 미수금
+       · 본사가 지점별로 발행한 명세서. 점주는 자기 지점 것만 조회합니다.
+       · 입금완료(is_paid) 변경은 본사만 — RLS가 강제합니다.
+       · 점주가 팝업에서 「확인했어요」를 누르면 statement_reads 에 한 줄 남습니다.
+       · 첨부(PDF·사진)는 비공개 버킷 'statements' 의 {store_id}/{명세서id}/... 에
+         두고, 화면에는 1시간 서명 URL로만 보여 줍니다.
+       ====================================================================== */
+    async listStatements() {
+      const data = await rows(client.from('statements').select('*')
+        .order('statement_date', { ascending: false })
+        .order('created_at', { ascending: false }));
+      return data.map(mapStatement);
+    },
+    async listStatementReads() {
+      const data = await rows(client.from('statement_reads').select('*').order('read_at', { ascending: false }));
+      return data.map((r) => ({ statementId: r.statement_id, userId: r.user_id, storeId: r.store_id, readAt: r.read_at }));
+    },
+    /* 본사 전용 — 명세서 등록. RLS(statements_insert_hq)가 hq 이외를 거부합니다. */
+    async createStatement(st) {
+      const p = st || {};
+      if (!p.storeId) throw new Error('지점을 선택해 주세요.');
+      const title = String(p.title == null ? '' : p.title).trim();
+      if (!title) throw new Error('품목(제목)을 입력해 주세요.');
+      const amount = Math.round(Number(p.amount) || 0);
+      if (!(amount > 0)) throw new Error('금액을 1원 이상 입력해 주세요.');
+      const payload = {
+        store_id: p.storeId,
+        statement_date: p.date || new Date().toISOString().slice(0, 10),
+        title,
+        amount,
+        memo: String(p.memo == null ? '' : p.memo).trim(),
+        files: Array.isArray(p.files) ? p.files.filter(Boolean) : []
+      };
+      if (p.id) payload.id = p.id;
+      const data = await one(client.from('statements').insert(payload).select().single());
+      return mapStatement(data);
+    },
+    /* 본사 전용 — 입금완료 / 입금취소 */
+    async setStatementPaid(id, isPaid) {
+      const paid = !!isPaid;
+      const data = await one(client.from('statements')
+        .update({ is_paid: paid, paid_at: paid ? new Date().toISOString() : null })
+        .eq('id', id).select().maybeSingle());
+      if (!data) throw new Error('입금 상태를 바꾸지 못했습니다. 본사 관리자 계정으로 다시 시도해 주세요.');
+      return mapStatement(data);
+    },
+    /* 본사 전용 — 명세서 삭제(첨부 파일도 함께) */
+    async deleteStatement(st) {
+      if (!st || !st.id) throw new Error('삭제할 명세서를 찾지 못했습니다.');
+      const data = await rows(client.from('statements').delete().eq('id', st.id).select());
+      if (!data.length) throw new Error('명세서를 삭제하지 못했습니다. 본사 관리자 계정으로 다시 시도해 주세요.');
+      const files = (st.files || []).map((f) => (typeof f === 'string' ? f : f && f.path)).filter(Boolean);
+      if (files.length) {
+        const { error } = await client.storage.from(STATEMENT_BUCKET).remove(files);
+        if (error) { /* 행은 이미 지워졌습니다. 파일만 남으면 본사가 정리합니다. */ }
+      }
+      return true;
+    },
+    /* 점주·본사 — 확인(읽음) 기록. 한 번 생기면 read_at 유지. */
+    async markStatementRead(st) {
+      const { data: sess } = await client.auth.getSession();
+      const session = (sess && sess.session) || null;
+      if (!session) throw new Error('로그인 상태가 아닙니다. 다시 로그인해 주세요.');
+      const { error } = await client.from('statement_reads').upsert({
+        statement_id: st.id,
+        user_id: session.user.id,
+        store_id: st.storeId,
+        read_at: new Date().toISOString()
+      }, { onConflict: 'statement_id,user_id', ignoreDuplicates: true });
+      if (error) fail(error);
+      return this.listStatementReads();
+    },
+    /* 첨부 1개 업로드 → 파일 메타데이터 반환 */
+    async uploadStatementFile(storeId, statementId, file, index) {
+      const safeStore = String(storeId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      const safeId = String(statementId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!safeStore || !safeId) throw new Error('명세서 정보가 올바르지 않습니다.');
+      const rawName = String((file && file.name) || 'file');
+      const ext = (rawName.match(/\.[a-zA-Z0-9]{1,6}$/) || [''])[0].toLowerCase();
+      const base = rawName.replace(/\.[a-zA-Z0-9]{1,6}$/, '').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40) || 'file';
+      const path = safeStore + '/' + safeId + '/' + Date.now().toString(36) + '-' + (Number(index) || 0) + '-' + base + ext;
+      const type = (file && file.type) || (/^\.pdf$/i.test(ext) ? 'application/pdf' : 'application/octet-stream');
+      const { error } = await client.storage.from(STATEMENT_BUCKET).upload(path, file, {
+        contentType: type, cacheControl: '3600', upsert: false
+      });
+      if (error) {
+        const raw = error.message || '';
+        if (/row-level security|policy|not authorized|denied/i.test(raw)) throw new Error('파일을 올릴 권한이 없습니다. 본사 관리자 계정으로 다시 시도해 주세요.');
+        if (/bucket not found/i.test(raw)) throw new Error('명세서 파일 저장소가 아직 준비되지 않았습니다. 본사에 문의해 주세요.');
+        fail(error, '파일 업로드에 실패했습니다.');
+      }
+      return { path, name: rawName, type, size: (file && file.size) || 0 };
+    },
+    async deleteStatementFiles(paths) {
+      const list = (Array.isArray(paths) ? paths : []).filter(Boolean);
+      if (!list.length) return true;
+      await client.storage.from(STATEMENT_BUCKET).remove(list);
+      return true;
+    },
+    /* 비공개 버킷 첨부 → 1시간 서명 URL (경로→URL) */
+    async statementFileUrls(paths) {
+      const list = (Array.isArray(paths) ? paths : []).filter(Boolean);
+      const map = {};
+      if (!list.length) return map;
+      const { data, error } = await client.storage.from(STATEMENT_BUCKET).createSignedUrls(list, 3600);
+      if (error) fail(error, '명세서 파일을 불러오지 못했습니다.');
+      (data || []).forEach((r) => {
+        if (r && r.path && r.signedUrl) map[r.path] = r.signedUrl;
+      });
+      return map;
     },
 
     /* ======================================================================
