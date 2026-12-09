@@ -1227,16 +1227,22 @@
     renderStatements();
   }
 
-  /* 첨부 파일 버튼 — 사진은 라이트박스, PDF는 새 탭(다운로드 가능) */
+  /* 첨부 파일 — 사진은 라이트박스, PDF는 새 탭에서 열기(거기서 다운로드 가능) */
   function stFileChips(st) {
     return (st.files || []).filter((f) => f && f.path).map((f) => {
       const url = state.stUrls[f.path] || '';
       const isImg = stIsImage(f);
       const name = String(f.name || (isImg ? '사진' : 'PDF'));
-      return '<button type="button" class="st-file' + (isImg ? ' is-img' : '') + '"' +
-        (url ? ' data-st-file="' + esc(url) + '" data-st-image="' + (isImg ? '1' : '0') + '"' : ' disabled') +
-        '><span class="st-file-tag">' + (isImg ? '사진' : 'PDF') + '</span>' +
-        '<span class="st-file-name">' + esc(name) + '</span></button>';
+      const inner = '<span class="st-file-tag">' + (isImg ? '사진' : 'PDF') + '</span>' +
+        '<span class="st-file-name">' + esc(name) + '</span>';
+      if (isImg) {
+        return '<button type="button" class="st-file is-img"' +
+          (url ? ' data-st-file="' + esc(url) + '" data-st-image="1"' : ' disabled') +
+          '>' + inner + '</button>';
+      }
+      if (!url) return '<span class="st-file is-muted">' + inner + '</span>';
+      return '<a class="st-file" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"' +
+        ' title="새 탭에서 열기 · 다운로드">' + inner + '</a>';
     }).join('');
   }
 
@@ -1489,7 +1495,7 @@
   function toggleStatementPaid(st, paid) {
     const label = paid ? '입금완료 처리' : '입금취소';
     openConfirm(label,
-      '「' + esc(st.title) + '」 ' + won(st.amount) + '을 <b>' + (paid ? '입금완료' : '미입금') + '</b>로 바꿉니다.<br>' +
+      '「' + esc(st.title) + '」 ' + won(st.amount) + '을 <b>' + (paid ? '입금완료' : '미입금') + '</b> 상태로 바꿉니다.<br>' +
       (paid
         ? '점주 화면의 미수잔액에서 ' + won(st.amount) + '이 빠집니다.'
         : '점주 화면 미수잔액에 ' + won(st.amount) + '이 다시 잡힙니다.'),
