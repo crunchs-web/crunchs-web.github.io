@@ -1930,16 +1930,16 @@ const SupabaseAdapter = (() => {
       await client.storage.from(STATEMENT_BUCKET).remove(list);
       return true;
     },
-    /* 비공개 버킷 첨부 → 1시간 서명 URL (경로→URL) */
+    /* 비공개 버킷 첨부 → 1시간 서명 URL (경로→URL)
+       · createSignedUrl(단건)은 다운로드 강제 없이 열람(Inline) URL을 발급합니다.
+         → PDF가 새 탭에서 바로 보입니다. */
     async statementFileUrls(paths) {
       const list = (Array.isArray(paths) ? paths : []).filter(Boolean);
       const map = {};
-      if (!list.length) return map;
-      const { data, error } = await client.storage.from(STATEMENT_BUCKET).createSignedUrls(list, 3600);
-      if (error) fail(error, '명세서 파일을 불러오지 못했습니다.');
-      (data || []).forEach((r) => {
-        if (r && r.path && r.signedUrl) map[r.path] = r.signedUrl;
-      });
+      for (const path of list) {
+        const { data, error } = await client.storage.from(STATEMENT_BUCKET).createSignedUrl(path, 3600);
+        if (!error && data && data.signedUrl) map[path] = data.signedUrl;
+      }
       return map;
     },
 
