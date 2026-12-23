@@ -566,6 +566,52 @@
       : '<p class="empty-line">등록된 공지가 없습니다.</p>';
   }
 
+  /* ---------- 발주 배송 요청일 규칙 (한국 표준시 KST = UTC+9 기준) ----------
+     · 오전 12시(12:00) 이전 주문: 내일(+1일)부터 배송 요청일 선택 가능
+     · 오후 12시(12:00) 이후 주문: 이틀 뒤(+2일)부터 배송 요청일 선택 가능 */
+  const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+  const DELIVERY_CUTOFF_HOUR = 12;
+  let deliveryDateTouched = false;
+
+  function deliveryKstParts(nowMs) {
+    const kst = new Date((nowMs == null ? Date.now() : nowMs) + KST_OFFSET_MS);
+    return {
+      year: kst.getUTCFullYear(),
+      month: kst.getUTCMonth(),
+      day: kst.getUTCDate(),
+      hour: kst.getUTCHours()
+    };
+  }
+
+  function deliveryMinDate(nowMs) {
+    const k = deliveryKstParts(nowMs);
+    const p2 = (n) => String(n).padStart(2, '0');
+    const d = new Date(Date.UTC(k.year, k.month, k.day + (k.hour >= DELIVERY_CUTOFF_HOUR ? 2 : 1)));
+    return d.getUTCFullYear() + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate());
+  }
+
+  function deliveryDateLabel(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+    return m ? Number(m[2]) + '/' + Number(m[3]) : String(iso || '');
+  }
+
+  /* 날짜 입력의 min·안내 문구를 최신 규칙으로 맞추고, 입력을 건드리지 않은 기본값이
+     최소 선택일보다 이르면 최소 선택일로 자동 갱신합니다. */
+  function applyDeliveryDateRule(nowMs) {
+    const input = $('#deliveryDate');
+    if (!input) return null;
+    const now = nowMs == null ? Date.now() : nowMs;
+    const minDate = deliveryMinDate(now);
+    input.min = minDate;
+    const note = $('#deliveryDateNote');
+    if (note) {
+      note.textContent = '오후 12시 이후 주문은 이틀 뒤부터 배송 요청 가능합니다. ' +
+        '지금은 ' + deliveryDateLabel(minDate) + '부터 선택할 수 있습니다.';
+    }
+    if (!input.value || (!deliveryDateTouched && input.value < minDate)) input.value = minDate;
+    return minDate;
+  }
+
   /* ---------- 발주 카탈로그 ---------- */
   function renderCatalog() {
     if (state.catalogCat !== '전체' && !state.categories.includes(state.catalogCat)) state.catalogCat = '전체';
@@ -3264,6 +3310,7 @@
     if (view === 'docs') loadDocs();
     if (view === 'ops') loadOps();
     if (view === 'dashboard') { loadDashboardSales().then(renderDashboard); }
+    if (view === 'orders') applyDeliveryDateRule();
   }
 
   /* ==========================================================================
@@ -3458,17 +3505,46 @@
       if (step) addToCart(id, Number(step.dataset.step));
     });
 
-    $('#cartFab').addEventListener('click', () => $('#cartPanel').classList.add('is-open'));
+    $('#cartFab').addEventListener('click', () => { applyDeliveryDateRule(); $('#cartPanel').classList.add('is-open'); });
     $('#cartClose').addEventListener('click', () => $('#cartPanel').classList.remove('is-open'));
 
-    $('#deliveryDate').value = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    /* 배송 요청일: KST 오전 12시 이전 주문은 내일, 오후 12시 이후 주문은 이틀 뒤부터 선택 가능 */
+    const deliveryDateInput = $('#deliveryDate');
+    const deliveryDateError = $('#deliveryDateError');
+    const clearDeliveryDateError = () => { if (deliveryDateError) deliveryDateError.hidden = true; };
+    ['input', 'change'].forEach((ev) => deliveryDateInput.addEventListener(ev, () => {
+      deliveryDateTouched = true;
+      clearDeliveryDateError();
+    }));
+    applyDeliveryDateRule();
+    /* 화면을 열어 둔 사이 오후 12시가 지나면 최소 선택일과 기본값을 다시 계산 */
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) applyDeliveryDateRule();
+    });
+    window.addEventListener('focus', () => applyDeliveryDateRule());
 
     $('#submitOrder').addEventListener('click', async () => {
       const lines = Object.values(state.cart);
       if (!lines.length) return;
       const memoParts = [];
-      const date = $('#deliveryDate').value;
-      if (date) memoParts.push('배송 요청일 ' + date);
+
+      /* 제출 시점의 KST 시각으로 다시 계산·검증 (11:55에 열어 두고 12:05에 누르는 경우 방어) */
+      const beforeDate = deliveryDateInput.value;
+      const minDate = applyDeliveryDateRule();
+      const date = deliveryDateInput.value || minDate;
+      const bumpedByCutoff = !!beforeDate && date !== beforeDate;
+      if (date < minDate) {
+        if (deliveryDateError) {
+          deliveryDateError.textContent = '오후 12시 이후 주문은 이틀 뒤부터 배송 요청 가능합니다. 배송 요청일을 ' +
+            deliveryDateLabel(minDate) + ' 이후로 선택해 주세요.';
+          deliveryDateError.hidden = false;
+        }
+        toast('오후 12시 이후 주문은 이틀 뒤부터 배송 요청 가능합니다.');
+        deliveryDateInput.focus();
+        return;
+      }
+      clearDeliveryDateError();
+      memoParts.push('배송 요청일 ' + date);
       const memo = $('#orderMemo').value.trim();
       if (memo) memoParts.push(memo);
 
@@ -3481,10 +3557,14 @@
       state.cart = {};
       $('#orderMemo').value = '';
       $('#cartPanel').classList.remove('is-open');
+      deliveryDateTouched = false;
+      applyDeliveryDateRule();
       renderCatalog();
       renderCart();
       await reloadAll();
-      toast('발주가 접수되었습니다. (' + order.id + ')');
+      toast(bumpedByCutoff
+        ? '오후 12시가 지나 배송 요청일을 ' + deliveryDateLabel(date) + '로 바꿔 접수했습니다. (' + order.id + ')'
+        : '발주가 접수되었습니다. (' + order.id + ')');
       navigate('history');
     });
 
